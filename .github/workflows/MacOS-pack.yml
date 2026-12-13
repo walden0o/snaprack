@@ -126,6 +126,10 @@ jobs:
           otool -l "${DIR_BUILD}/src/SnapRack.app/Contents/MacOS/SnapRack" | \
             sed -n '/LC_BUILD_VERSION/,/cmd/p'
 
+      - name: Verify bundle dylib references
+        run: |
+          python3 packaging/macos/verify_bundle.py "${DIR_BUILD}/src/SnapRack.app"
+
       - name: Build dmg package
         run: |
           cd "${DIR_BUILD}"
