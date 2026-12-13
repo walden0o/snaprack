@@ -416,7 +416,17 @@ if (WIN32)
                 COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/windeployqt_stuff
                 COMMAND
                 ${WINDEPLOYQT_EXE} ${BINARIES_TYPE} --no-translations --compiler-runtime --no-system-d3d-compiler
-                --no-quick-import --dir ${CMAKE_BINARY_DIR}/windeployqt_stuff $<TARGET_FILE:flameshot>
+                --no-quick-import --no-opengl-sw --dir ${CMAKE_BINARY_DIR}/windeployqt_stuff $<TARGET_FILE:flameshot>
+                # Slim the payload: SnapRack is a pure QtWidgets app, so the
+                # software-GL fallback, the D3D shader compiler and the
+                # redistributable installer are dead weight (the runtime
+                # DLLs themselves are already deployed individually).
+                COMMAND ${CMAKE_COMMAND} -E rm -f
+                ${CMAKE_BINARY_DIR}/windeployqt_stuff/vc_redist.x64.exe
+                ${CMAKE_BINARY_DIR}/windeployqt_stuff/vc_redist.x86.exe
+                ${CMAKE_BINARY_DIR}/windeployqt_stuff/dxcompiler.dll
+                ${CMAKE_BINARY_DIR}/windeployqt_stuff/dxil.dll
+                ${CMAKE_BINARY_DIR}/windeployqt_stuff/opengl32sw.dll
                 # copy translations manually QM_FILES
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/windeployqt_stuff/translations
                 COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_BINARY_DIR}/src/translations
@@ -481,9 +491,20 @@ if (APPLE)
    # Deploy Qt libraries and dependencies
    find_program(MACDEPLOYQT_EXECUTABLE macdeployqt HINTS ${Qt6_DIR}/../../../bin)
     
+   if(NOT CMAKE_OSX_ARCHITECTURES)
+       execute_process(COMMAND uname -m
+                       OUTPUT_VARIABLE SNAPRACK_HOST_ARCH
+                       OUTPUT_STRIP_TRAILING_WHITESPACE)
+       set(SNAPRACK_TARGET_ARCH "${SNAPRACK_HOST_ARCH}")
+   else()
+       set(SNAPRACK_TARGET_ARCH "${CMAKE_OSX_ARCHITECTURES}")
+   endif()
+
    if(MACDEPLOYQT_EXECUTABLE)
        add_custom_command(TARGET flameshot POST_BUILD
            COMMAND ${MACDEPLOYQT_EXECUTABLE} "$<TARGET_BUNDLE_DIR:flameshot>" -verbose=2
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/../packaging/macos/prune_bundle.sh
+                   "$<TARGET_BUNDLE_DIR:flameshot>" "${SNAPRACK_TARGET_ARCH}"
            COMMENT "Deploying Qt libraries"
        )
        

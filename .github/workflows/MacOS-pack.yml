@@ -77,14 +77,11 @@ jobs:
           echo "VER_INFO=${ver_info}" >> $GITHUB_ENV
           echo "GIT_HASH=${git_hash}" >> $GITHUB_ENV
 
-      - name: Install Qt (brew, arm64)
-        if: matrix.dist.arch != 'intel'
-        run: brew install qt@6 || brew install qt@6
-
-      # brew installs hang for close to an hour on the macos-26-intel
-      # runners, so intel pulls prebuilt Qt binaries from the Qt CDN instead.
-      - name: Install Qt (aqt, intel)
-        if: matrix.dist.arch == 'intel'
+      # Both arches use prebuilt Qt binaries from the Qt CDN: brew installs
+      # hang for close to an hour on the intel runners, and brew Qt drags
+      # ~50MB of ICU/glib/OpenSSL dependencies into the bundle that the
+      # official Qt distribution simply does not have.
+      - name: Install Qt (aqt)
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.10.*'
@@ -92,11 +89,7 @@ jobs:
 
       - name: Qt6_DIR for cmake
         run: |
-          if [ "${{ matrix.dist.arch }}" = "intel" ]; then
-            echo "SNAPRACK_QT6_DIR=$Qt6_DIR" >> $GITHUB_ENV
-          else
-            echo "SNAPRACK_QT6_DIR=$(brew --prefix qt@6)/lib/cmake/Qt6" >> $GITHUB_ENV
-          fi
+          echo "SNAPRACK_QT6_DIR=$Qt6_DIR" >> $GITHUB_ENV
 
       - name: Print build environment
         run: |
@@ -105,8 +98,6 @@ jobs:
           xcrun --sdk macosx --show-sdk-path
           clang --version
           cmake --version
-          brew info qt@6
-          brew --prefix qt@6
 
       - name: Configure
         run: |
