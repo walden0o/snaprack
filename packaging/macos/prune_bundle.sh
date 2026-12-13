@@ -28,7 +28,10 @@ echo "Pruning bundle: $APP_PATH (arch: $TARGET_ARCH)"
 
 # SnapRack is a pure QtWidgets app: no QML/QtQuick, no DBus on macOS,
 # no virtual keyboard. macdeployqt still deploys these transitively.
-for fw in QtDBus QtQuick QtQuickWidgets QtQml QtQmlModels QtQmlWorkerScript \
+# NOTE: QtDBus must stay even though the app never uses DBus on macOS —
+# the official Qt build links it from QtGui itself, and deleting it makes
+# the bundle fail dyld at launch (app clicks dead, no window).
+for fw in QtQuick QtQuickWidgets QtQml QtQmlModels QtQmlWorkerScript \
           QtVirtualKeyboard QtPdf QtPdfWidgets QtWebEngineCore QtWebEngineWidgets; do
     if [ -d "$FRAMEWORKS/$fw.framework" ]; then
         echo "  removing $fw.framework"
