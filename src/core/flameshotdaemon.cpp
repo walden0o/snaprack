@@ -512,8 +512,16 @@ void FlameshotDaemon::setRackCaptureActive(bool active)
 
 void FlameshotDaemon::applyRackCaptureActive(bool active)
 {
-    if (m_rack && m_rack->window()) {
-        m_rack->window()->setCaptureActive(QStringLiteral("capture"), active);
+    if (!m_rack || !m_rack->window()) {
+        return;
+    }
+    if (m_rack->window()->setCaptureActive(QStringLiteral("capture"), active)) {
+        // The rack was on screen and is hidden now, but a compositing window
+        // manager keeps it in every grab until its next frame. Settle here,
+        // on the side that knows whether anything was hidden: in-process
+        // captures grab right after this returns, and the D-Bus reply that
+        // CLI callers wait for is only sent once this slot is over.
+        rackplatform::settleAfterHide();
     }
 }
 

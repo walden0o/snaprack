@@ -6,6 +6,7 @@
 #include "rackcontentmodel.h"
 
 #include <QObject>
+#include <optional>
 
 class QImage;
 class RackWindow;
@@ -48,6 +49,9 @@ private:
     bool m_enabled;
     bool m_clipboardBlocked;
     bool m_storageLoaded;
+    // Last state applied through setClipboardHistoryEnabled; unset until the
+    // service has been told once.
+    std::optional<bool> m_clipboardHistoryEnabled;
 #ifdef Q_OS_MACOS
     long m_lastPasteboardChangeCount = -1;
 #endif

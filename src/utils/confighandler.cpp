@@ -25,6 +25,46 @@
 
 // HELPER FUNCTIONS
 
+#ifndef USE_PORTABLE_CONFIG
+/**
+ * One-time migration from the legacy flameshot branding: if no SnapRack
+ * config exists yet but a flameshot one does, carry it over so users keep
+ * their settings across the rename. Must have run before the first settings
+ * object is built: QSettings reads the file in its constructor, so a copy
+ * made afterwards is invisible to that instance, which then answers with
+ * defaults until the process restarts.
+ */
+void migrateLegacyConfig()
+{
+    static const bool done = [] {
+        const QString legacyPath = QSettings(QSettings::IniFormat,
+                                             QSettings::UserScope,
+                                             QStringLiteral("flameshot"),
+                                             QStringLiteral("flameshot"))
+                                     .fileName();
+        const QString currentPath =
+          QSettings(QSettings::IniFormat,
+                    QSettings::UserScope,
+                    QCoreApplication::organizationName(),
+                    QCoreApplication::applicationName())
+            .fileName();
+        if (!QFile::exists(currentPath) && QFile::exists(legacyPath)) {
+            QDir().mkpath(QFileInfo(currentPath).absolutePath());
+            QFile::copy(legacyPath, currentPath);
+        }
+        return true;
+    }();
+    Q_UNUSED(done);
+}
+
+// Lets the constructor run the migration ahead of building m_settings.
+QSettings::Format settingsFormat()
+{
+    migrateLegacyConfig();
+    return QSettings::IniFormat;
+}
+#endif
+
 bool verifyLaunchFile()
 {
 #if defined(Q_OS_UNIX)
@@ -228,7 +268,7 @@ static QMap<QString, QSharedPointer<KeySequence>> recognizedShortcuts = {
 
 ConfigHandler::ConfigHandler()
 #ifndef USE_PORTABLE_CONFIG
-  : m_settings(QSettings::IniFormat,
+  : m_settings(settingsFormat(),
                QSettings::UserScope,
                qApp->organizationName(),
                qApp->applicationName())
@@ -237,23 +277,6 @@ ConfigHandler::ConfigHandler()
                QSettings::IniFormat)
 #endif
 {
-#ifndef USE_PORTABLE_CONFIG
-    // One-time migration from the legacy flameshot branding: if no SnapRack
-    // config exists yet but a flameshot one does, carry it over so users
-    // keep their settings across the rename.
-    {
-        const QString legacyPath = QSettings(QSettings::IniFormat,
-                                             QSettings::UserScope,
-                                             QStringLiteral("flameshot"),
-                                             QStringLiteral("flameshot"))
-                                     .fileName();
-        const QString currentPath = m_settings.fileName();
-        if (!QFile::exists(currentPath) && QFile::exists(legacyPath)) {
-            QDir().mkpath(QFileInfo(currentPath).absolutePath());
-            QFile::copy(legacyPath, currentPath);
-        }
-    }
-#endif
     static bool firstInitialization = true;
     if (firstInitialization) {
         // check for error every time the file changes

@@ -21,4 +21,13 @@ bool hotkeysSelfRegistered();
 // buttons and other UI sharing the screen edge with the hot zone.
 bool mouseButtonsPressed();
 
+// How long a compositing manager may take to drop a window that was just
+// hidden: until it paints its next frame, the window is still on screen.
+inline constexpr int CompositorSettleMs = 100;
+
+// Call right after hiding a window that must not show up in a screen grab.
+// Makes the window system apply the queued requests, then waits out the
+// compositor. X11 only, a no-op elsewhere.
+void settleAfterHide();
+
 } // namespace rackplatform

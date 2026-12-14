@@ -7,6 +7,7 @@
 #include <QMimeData>
 #include <QUuid>
 #include <algorithm>
+#include <utility>
 
 bool clipboardExcludedFromHistory(const QMimeData& data)
 {
@@ -75,9 +76,9 @@ bool RackContentModel::add(QString text, QImage image)
         hash.addData(QByteArray::number(image.width()) + ':' +
                      QByteArray::number(image.height()));
         for (int row = 0; row < image.height(); ++row) {
-            hash.addData(
+            hash.addData(QByteArrayView(
               reinterpret_cast<const char*>(image.constScanLine(row)),
-              qsizetype(image.width()) * 4);
+              qsizetype(image.width()) * 4));
         }
     }
     const QByteArray digest = hash.result();
@@ -97,8 +98,14 @@ bool RackContentModel::add(QString text, QImage image)
                         digest,
                         QDateTime::currentDateTimeUtc() });
     trim();
+    m_staleIds.insert(id);
     emit changed();
     return true;
+}
+
+QSet<QString> RackContentModel::takeStaleIds()
+{
+    return std::exchange(m_staleIds, {});
 }
 
 int RackContentModel::limit() const

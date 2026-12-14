@@ -6,6 +6,7 @@
 #include "rackentry.h"
 
 #include <QObject>
+#include <QSet>
 #include <QVector>
 
 // In-memory model for rack screenshots and clipboard history. Persistence
@@ -28,6 +29,10 @@ public:
     bool add(QString text, QImage image = {});
     // Bulk-load persisted entries (newest first) without re-hashing.
     void restore(QVector<RackEntry> entries);
+    // Ids added since the last call, i.e. the entries whose stored metadata
+    // is missing or stale. Entries restored from disk are never reported:
+    // their sidecar was read from the same storage moments earlier.
+    [[nodiscard]] QSet<QString> takeStaleIds();
     void setLimit(int limit);
     void remove(const QString& id);
     void clear();
@@ -39,5 +44,6 @@ private:
     void trim();
 
     QVector<RackEntry> m_entries;
+    QSet<QString> m_staleIds;
     int m_limit;
 };
