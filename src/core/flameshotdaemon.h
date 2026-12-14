@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QObject>
+#include <QSet>
 
 #if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
 #include <QtDBus/QDBusAbstractAdaptor>
@@ -30,6 +31,8 @@ public:
     static void createPin(const QPixmap& capture, QRect geometry);
     static void hangOnRack(const QPixmap& capture);
     static void setRackCaptureActive(bool active);
+    // Keeps the rack off screen while a settings window is open.
+    static void setRackSettingsActive(bool active);
     static void copyToClipboard(const QPixmap& capture);
     static void copyToClipboard(const QString& text,
                                 const QString& notification = "");
@@ -61,6 +64,13 @@ signals:
     void newVersionAvailable(QVersionNumber version);
 #endif
 
+#if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+private slots:
+    void handleNameOwnerChanged(const QString& name,
+                                const QString& oldOwner,
+                                const QString& newOwner);
+#endif
+
 private:
     FlameshotDaemon();
     void quitIfIdle();
@@ -69,6 +79,10 @@ private:
     void attachRackService();
     void updateRackService();
     void applyRackCaptureActive(bool active);
+    // `caller` is the D-Bus unique name of the process that owns the settings
+    // window; empty for the daemon's own window.
+    void applyRackSettingsActive(bool active, const QString& caller = {});
+    void updateRackSettingsHidden();
     void attachScreenshotToClipboard(const QPixmap& pixmap);
 
     void attachPin(const QByteArray& data);
@@ -92,6 +106,13 @@ private:
     QList<QWidget*> m_widgets;
     TrayIcon* m_trayIcon;
     RackService* m_rack;
+    // Settings windows currently open: the daemon's own one, and those owned
+    // by other processes (keyed by their unique D-Bus name). While any is
+    // open the rack stays hidden.
+    bool m_settingsLocalOpen = false;
+    QSet<QString> m_settingsRemoteCallers;
+    // Whether the "settings" source is currently set on the rack window.
+    bool m_rackSettingsSourceApplied = false;
 
 #if !defined(DISABLE_UPDATE_CHECKER)
     QString m_appLatestUrl;

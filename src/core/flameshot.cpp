@@ -360,6 +360,13 @@ void Flameshot::config()
 
     if (m_configWindow == nullptr) {
         m_configWindow = new ConfigWindow();
+        // The rack is a stay-on-top tool window: keep it off screen while the
+        // settings window is up, or it covers the settings page. Released
+        // when the window is destroyed, whether closed or on app exit.
+        FlameshotDaemon::setRackSettingsActive(true);
+        connect(m_configWindow, &QObject::destroyed, this, [] {
+            FlameshotDaemon::setRackSettingsActive(false);
+        });
         m_configWindow->show();
         // Call show() first, otherwise the correct geometry cannot be fetched
         // for centering the window on the screen

@@ -48,8 +48,10 @@ public:
     void setDisplayMode(const QString& mode);
     void setPosition(const QString& position);
     void updateVisibility();
-    // Returns true when `active` hid a rack that was on screen: the pixels
-    // may linger in the compositor for a frame after this returns.
+    // `source` names the owner of the request: "capture" while a screenshot
+    // is being taken, "settings" while the settings window is open. Returns
+    // true when `active` hid a rack that was on screen: the pixels may
+    // linger in the compositor for a frame after this returns.
     bool setCaptureActive(const QString& source, bool active);
     void setServiceEnabled(bool enabled);
     void toggle();

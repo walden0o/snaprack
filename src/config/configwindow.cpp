@@ -30,6 +30,13 @@
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
+namespace {
+// The sidebar rows are hand-sized (see ConfigWindow::syncNavRows). The size
+// hint replaces the box Qt would otherwise derive from settings.qss, so it
+// has to cover both the 40px row and the 4px gap below it declared there.
+constexpr int NavRowHeight = 44;
+} // namespace
+
 // ConfigWindow contains the menus where you can configure the application
 
 ConfigWindow::ConfigWindow(QWidget* parent)
@@ -61,6 +68,9 @@ ConfigWindow::ConfigWindow(QWidget* parent)
     m_navList->setFixedWidth(168);
     m_navList->setIconSize(QSize(20, 20));
     m_navList->setFrameShape(QFrame::NoFrame);
+    // The rows are sized from code (see syncNavRows); a horizontal scroll
+    // bar could only ever appear by a rounding pixel and cut into the rows.
+    m_navList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     layout->addWidget(m_navList);
 
     m_stack = new QStackedWidget(this);
@@ -163,11 +173,45 @@ void ConfigWindow::addPage(QWidget* widget,
     scroll->viewport()->setPalette(vp);
     tabLayout->addWidget(scroll);
 
-    auto* item = new QListWidgetItem(icon, title, m_navList);
-    item->setSizeHint(QSize(item->sizeHint().width(), 40));
+    // The row box is applied in syncNavRows(): QListWidgetItem::sizeHint()
+    // is not usable this early, and an invalid hint makes the nav overlap.
+    new QListWidgetItem(icon, title, m_navList);
     m_stack->addWidget(tabOut);
 
     initErrorIndicator(tabOut, widget);
+}
+
+void ConfigWindow::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    syncNavRows();
+}
+
+void ConfigWindow::syncNavRows()
+{
+    // Polishing applies the stylesheet padding, which is what leaves the
+    // viewport its final width.
+    m_navList->ensurePolished();
+    const int width = m_navList->viewport()->width();
+    if (width <= 0) {
+        return;
+    }
+    const QSize rowSize(width, NavRowHeight);
+    bool changed = false;
+    for (int row = 0; row < m_navList->count(); ++row) {
+        QListWidgetItem* item = m_navList->item(row);
+        if (item->sizeHint() == rowSize) {
+            continue;
+        }
+        item->setSizeHint(rowSize);
+        changed = true;
+    }
+    if (changed) {
+        // Rebuild the row positions from the new boxes: an earlier layout
+        // pass cached the font's row height and would otherwise keep
+        // stacking the 40px rows on top of each other.
+        m_navList->doItemsLayout();
+    }
 }
 
 void ConfigWindow::keyPressEvent(QKeyEvent* e)

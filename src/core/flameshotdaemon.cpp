@@ -121,6 +121,22 @@ FlameshotDaemon::FlameshotDaemon()
       });
 
     m_persist = !ConfigHandler().autoCloseIdleDaemon();
+
+#if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    // A settings window in another process keeps the rack hidden through an
+    // entry keyed by that process's unique bus name. Drop the entry when the
+    // process goes away, even abruptly, so the rack can never stay hidden
+    // because a settings window was killed instead of closed.
+    QDBusConnection::sessionBus().connect(
+      QStringLiteral("org.freedesktop.DBus"),
+      QStringLiteral("/org/freedesktop/DBus"),
+      QStringLiteral("org.freedesktop.DBus"),
+      QStringLiteral("NameOwnerChanged"),
+      QStringLiteral("sss"),
+      this,
+      SLOT(handleNameOwnerChanged(QString, QString, QString)));
+#endif
+
     connect(ConfigHandler::getInstance(),
             &ConfigHandler::fileChanged,
             this,
@@ -393,6 +409,12 @@ void FlameshotDaemon::quitIfIdle()
     if (m_persist) {
         return;
     }
+    // A settings window is still on screen (possibly owned by another
+    // process): the daemon must outlive it, or the window would close under
+    // the user and later module toggles would never be applied.
+    if (m_settingsLocalOpen || !m_settingsRemoteCallers.isEmpty()) {
+        return;
+    }
     if (!m_hostingClipboard && m_widgets.isEmpty()) {
         qApp->exit(E_OK);
     }
@@ -428,6 +450,9 @@ void FlameshotDaemon::attachRackService()
             quitIfIdle();
         });
     }
+    // The rack may have just been created while a settings window is open.
+    m_rackSettingsSourceApplied = false;
+    updateRackSettingsHidden();
 }
 
 void FlameshotDaemon::attachRack(const QPixmap& pixmap)
@@ -510,6 +535,32 @@ void FlameshotDaemon::setRackCaptureActive(bool active)
 #endif
 }
 
+void FlameshotDaemon::setRackSettingsActive(bool active)
+{
+    if (instance()) {
+        instance()->applyRackSettingsActive(active);
+        return;
+    }
+
+#if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    // No rack to hide unless the daemon is already running; opening settings
+    // must not start one just for this.
+    const QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected() ||
+        !bus.interface()->isServiceRegistered(
+          QStringLiteral("org.snaprack.SnapRack"))) {
+        return;
+    }
+    QDBusMessage m = createMethodCall(QStringLiteral("rackSettingsActive"));
+    // The caller's unique bus name lets the daemon release the rack if this
+    // process dies without closing its settings window cleanly.
+    m << active << bus.baseService();
+    // Blocking: the daemon hides the rack before replying, so the settings
+    // window does not come up with the rack still on top of it.
+    call(m);
+#endif
+}
+
 void FlameshotDaemon::applyRackCaptureActive(bool active)
 {
     if (!m_rack || !m_rack->window()) {
@@ -524,6 +575,47 @@ void FlameshotDaemon::applyRackCaptureActive(bool active)
         rackplatform::settleAfterHide();
     }
 }
+
+void FlameshotDaemon::applyRackSettingsActive(bool active,
+                                              const QString& caller)
+{
+    if (caller.isEmpty()) {
+        m_settingsLocalOpen = active;
+    } else if (active) {
+        m_settingsRemoteCallers.insert(caller);
+    } else {
+        m_settingsRemoteCallers.remove(caller);
+    }
+    updateRackSettingsHidden();
+}
+
+void FlameshotDaemon::updateRackSettingsHidden()
+{
+    const bool hidden =
+      m_settingsLocalOpen || !m_settingsRemoteCallers.isEmpty();
+    if (!m_rack || !m_rack->window()) {
+        // Applied by attachRackService() if the rack is started later.
+        return;
+    }
+    if (hidden == m_rackSettingsSourceApplied) {
+        return;
+    }
+    m_rackSettingsSourceApplied = hidden;
+    m_rack->window()->setCaptureActive(QStringLiteral("settings"), hidden);
+}
+
+#if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+void FlameshotDaemon::handleNameOwnerChanged(const QString& name,
+                                             const QString& oldOwner,
+                                             const QString& newOwner)
+{
+    Q_UNUSED(oldOwner);
+    if (!newOwner.isEmpty() || !m_settingsRemoteCallers.remove(name)) {
+        return;
+    }
+    updateRackSettingsHidden();
+}
+#endif
 
 void FlameshotDaemon::attachScreenshotToClipboard(const QPixmap& pixmap)
 {

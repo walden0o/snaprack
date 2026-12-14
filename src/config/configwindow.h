@@ -14,6 +14,7 @@ class VisualsEditor;
 class QListWidget;
 class QStackedWidget;
 class QIcon;
+class QShowEvent;
 
 class ConfigWindow : public QWidget
 {
@@ -26,6 +27,7 @@ signals:
 
 protected:
     void keyPressEvent(QKeyEvent*);
+    void showEvent(QShowEvent* event) override;
 
 private:
     QListWidget* m_navList;
@@ -50,5 +52,11 @@ private:
                  const QIcon& icon,
                  const QString& title,
                  QWidget*& tabOut);
+    // Gives the sidebar rows their final box. QListWidgetItem::sizeHint()
+    // still reports its (-1, -1) placeholder right after insertion, and Qt
+    // throws away a size hint whose width is invalid: the row then keeps the
+    // font's layout height while the stylesheet paints it 40px tall, so the
+    // rows overlap each other. The viewport width is only known after polish.
+    void syncNavRows();
     void initErrorIndicator(QWidget* tab, QWidget* widget);
 };
