@@ -235,4 +235,8 @@ else()
   set(CPACK_SOURCE_GENERATOR TGZ)
 endif()
 
+# Drop the development files the bundled Qt-Color-Widgets target installs
+# from the staged package tree (see cmake/CleanPackaging.cmake).
+set(CPACK_PRE_BUILD_SCRIPTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CleanPackaging.cmake")
+
 include(CPack)
