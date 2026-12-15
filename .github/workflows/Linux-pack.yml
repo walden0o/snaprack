@@ -30,146 +30,44 @@ env:
 
 jobs:
   deb-pack:
-    name: Build deb on ${{ matrix.dist.name }} ${{ matrix.dist.arch }}
-    runs-on: ${{ matrix.dist.runs-on }}
-    strategy:
-      fail-fast: false
-      matrix:
-        dist:
-          - {
-              name: debian-13,
-              os: debian,
-              symbol: trixie,
-              arch: amd64,
-              runs-on: ubuntu-latest
-            }
-          - {
-              name: ubuntu-24.04,
-              os: ubuntu,
-              symbol: noble,
-              arch: amd64,
-              runs-on: ubuntu-latest
-            }
-          - {
-              name: ubuntu-26.04,
-              os: ubuntu,
-              symbol: resolute,
-              arch: amd64,
-              runs-on: ubuntu-latest
-            }
-          - {
-              name: debian-13,
-              os: debian,
-              symbol: trixie,
-              arch: arm64,
-              runs-on: ubuntu-24.04-arm
-            }
-          - {
-              name: debian-13,
-              os: debian,
-              symbol: trixie,
-              arch: armhf,
-              runs-on: ubuntu-24.04-arm
-            }
-          - {
-              name: ubuntu-24.04,
-              os: ubuntu,
-              symbol: noble,
-              arch: arm64,
-              runs-on: ubuntu-24.04-arm
-            }
-          - {
-              name: ubuntu-26.04,
-              os: ubuntu,
-              symbol: resolute,
-              arch: arm64,
-              runs-on: ubuntu-24.04-arm
-            }
-
+    name: Build deb (ubuntu-24.04 amd64)
+    runs-on: ubuntu-24.04
+    # SnapRack ships a single deb built against Ubuntu's Qt6. The upstream
+    # packpack/docker distro matrix never completed a single run in this
+    # repo (jobs hang until the 6h cancellation limit), so it was replaced
+    # with this direct native build.
     steps:
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+      - name: Checkout
+        uses: actions/checkout@v5
 
-      - name: Checkout Source code
-        if: github.event_name == 'push'
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-#          ref: master
-
-      - name: Checkout Source code
-        if: github.event_name == 'pull_request'
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
-
-      - name: Checkout Source code
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/checkout@v6
-        with:
-          ref: ${{ github.sha }}
-
-      - name: Set env & Print flameshot version
-        shell: bash
+      - name: Install build dependencies
         run: |
-          last_committed_tag=$(git tag -l --sort=-v:refname | head -1)
-          git_revno=$(git rev-list $(git describe --tags --abbrev=0)..HEAD --count)
-          git_hash=$(git rev-parse --short HEAD)
-          ver_info=${last_committed_tag}+git${git_revno}.${git_hash}
-          echo "=======FLAMESHOT VERSION========"
-          echo ${last_committed_tag:1}
-          echo "Details: ${ver_info}"
-          echo "================================"
-          # This will allow to build pre-preleases without git tag
-          # echo "VERSION=${last_committed_tag:1}" >> $GITHUB_ENV
-          echo "VERSION=$(cat CMakeLists.txt |grep 'set.*(.*FLAMESHOT_VERSION' | sed 's/[^0-9.]*//' |sed 's/)//g')" >> $GITHUB_ENV
-          echo "VER_INFO=${ver_info}" >> $GITHUB_ENV
-          echo "GIT_HASH=${git_hash}" >> $GITHUB_ENV
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build cpack \
+            qt6-base-dev qt6-tools-dev qt6-tools-dev-tools \
+            qt6-svg-dev qt6-l10n-tools libgl-dev \
+            git g++ libxcb-xkb-dev
 
-      - name: Get packpack tool
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ env.PACKPACK_REPO }}
-          path: tools
-          ref: multiarch
-          set-safe-directory: $GITHUB_WORKSPACE/tools
-
-      - name: Packaging on ${{ matrix.dist.name }} ${{ matrix.dist.arch }}
-        env:
-          OS: ${{ matrix.dist.os }}
-          DIST: ${{ matrix.dist.symbol }}
-          DOCKER_ARCH: ${{ matrix.dist.arch }}
-          PRESERVE_ENVVARS: "GIT_HASH"
+      - name: Configure
         run: |
-          case ${DOCKER_ARCH} in
-            armhf)
-              export ARCH=armhf
-              ;;
-            arm64)
-              export ARCH=aarch64
-              ;;
-            *)
-              export ARCH=${DOCKER_ARCH}
-              ;;
-          esac
-          cp -r $GITHUB_WORKSPACE/packaging/debian $GITHUB_WORKSPACE
-          bash $GITHUB_WORKSPACE/tools/packpack
-          mv $GITHUB_WORKSPACE/build/${PRODUCT}_${VERSION}-${RELEASE}_${{ matrix.dist.arch }}.deb $GITHUB_WORKSPACE/build/${PRODUCT}-${VERSION}-${RELEASE}.${{ matrix.dist.name }}.${{ matrix.dist.arch }}.deb
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DUSE_KDSINGLEAPPLICATION=ON
 
-      - name: SHA256Sum of ${{ matrix.dist.name }} ${{ matrix.dist.arch }} package
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Package
         run: |
-          cd "$GITHUB_WORKSPACE/build/" || { >&2 echo "Cannot cd to '$GITHUB_WORKSPACE/build/'!"; exit 11 ; }
-          sha256sum ${PRODUCT}-${VERSION}-${RELEASE}.${{ matrix.dist.name }}.${{ matrix.dist.arch }}.deb | tee ${PRODUCT}-${VERSION}-${RELEASE}.${{ matrix.dist.name }}.${{ matrix.dist.arch }}.deb.sha256sum
+          cd build && cpack -G DEB && sha256sum *.deb | tee checksums.sha256sum
 
       - name: Artifact Upload
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.PRODUCT }}-${{ env.VER_INFO }}-artifact-${{ matrix.dist.name }}-${{ matrix.dist.arch }}
-          path: |
-            ${{ github.workspace }}/build/${{ env.PRODUCT }}-*-${{ env.RELEASE }}.${{ matrix.dist.name }}.${{ matrix.dist.arch }}.deb
-            ${{ github.workspace }}/build/${{ env.PRODUCT }}-*-${{ env.RELEASE }}.${{ matrix.dist.name }}.${{ matrix.dist.arch }}.deb.sha256sum
-          overwrite: true
+          name: ${{ env.PRODUCT }}-deb
+          path: build/*.deb*
 
   rpm-pack:
     # SnapRack does not ship rpm/appimage/flatpak/snap; these upstream
@@ -366,7 +264,7 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt-get -y -qq update
-          sudo apt-get -y --no-install-recommends install fuse cmake extra-cmake-modules build-essential qt6-base-dev qt6-tools-dev qt6-tools-dev-tools libqt6svg6-dev qt6-l10n-tools qt6-wayland libgl-dev appstream hicolor-icon-theme openssl ca-certificates jq
+          sudo apt-get -y --no-install-recommends install fuse cmake extra-cmake-modules build-essential qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-svg-dev qt6-l10n-tools qt6-wayland libgl-dev appstream hicolor-icon-theme openssl ca-certificates jq
 
       - name: Download linuxdeploy
         run: |
