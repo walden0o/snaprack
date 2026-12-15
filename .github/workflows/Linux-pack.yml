@@ -30,8 +30,10 @@ env:
 
 jobs:
   deb-pack:
-    name: Build deb (ubuntu-24.04 amd64)
-    runs-on: ubuntu-24.04
+    name: Build deb (ubuntu-22.04 amd64)
+    # Build on the oldest supported Ubuntu LTS: binaries link against its
+    # older glibc/Qt and stay forward-compatible with newer releases.
+    runs-on: ubuntu-22.04
     # SnapRack ships a single deb built against Ubuntu's Qt6. The upstream
     # packpack/docker distro matrix never completed a single run in this
     # repo (jobs hang until the 6h cancellation limit), so it was replaced
