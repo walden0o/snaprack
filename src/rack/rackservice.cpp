@@ -369,7 +369,21 @@ void RackService::copyToClipboard(const RackEntry& entry)
         mime->setImageData(entry.image);
     }
     clipboard->setMimeData(mime);
-    setClipboardBlocked(false);
+    // dataChanged is delivered asynchronously on Windows and macOS: lifting
+    // the block right here would race the signal, and this very copy would
+    // be filed as a new clipboard change, bumping the entry to the top of
+    // the history. Stay blocked until the signal for this write has been
+    // consumed; the timer covers the signal never arriving (a clipboard
+    // manager swallowing it), and a foreign copy landing in the window is
+    // the acceptable cost.
+    ++m_clipboardPendingSelfWrites;
+    QTimer::singleShot(2000, this, [this] {
+        // Last-resort reset: if some write never produced a signal the
+        // history must not stay deaf forever. Resetting early only revives
+        // the re-bump in that corner, which is the benign failure.
+        m_clipboardPendingSelfWrites = 0;
+        m_clipboardBlocked = false;
+    });
 #ifdef Q_OS_MACOS
     // The pasteboard poller does not see the blocked flag: on its next tick
     // it would report this very write as a new clipboard change and file the
@@ -382,11 +396,24 @@ void RackService::copyToClipboard(const RackEntry& entry)
 void RackService::setClipboardBlocked(bool blocked)
 {
     m_clipboardBlocked = blocked;
+    if (!blocked) {
+        m_clipboardPendingSelfWrites = 0;
+    }
 }
 
 void RackService::onClipboardChanged()
 {
-    if (m_clipboardBlocked || !ConfigHandler().rackClipboardHistory()) {
+    if (m_clipboardBlocked) {
+        // The change announcing our own copy: consume it and lift the block.
+        if (m_clipboardPendingSelfWrites > 0) {
+            --m_clipboardPendingSelfWrites;
+            if (m_clipboardPendingSelfWrites == 0) {
+                m_clipboardBlocked = false;
+            }
+        }
+        return;
+    }
+    if (!ConfigHandler().rackClipboardHistory()) {
         return;
     }
     const QMimeData* data = QGuiApplication::clipboard()->mimeData();

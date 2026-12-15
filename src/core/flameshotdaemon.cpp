@@ -542,7 +542,19 @@ void FlameshotDaemon::setRackSettingsActive(bool active)
         return;
     }
 
-#if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+#if defined(USE_KDSINGLEAPPLICATION) &&                                        \
+  (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    // No local daemon: the settings window lives in a secondary process
+    // (`snaprack-cli.exe config` / `snaprack config` spawn one). Forward the
+    // hold to the primary instance like every other cross-process request.
+    // Fire-and-forget: the rack hides a beat after the window appears rather
+    // than before it, which beats wedging a closing window on a dead daemon.
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    stream << QStringLiteral("rackSettingsActive") << active;
+    auto kdsa = KDSingleApplication(QStringLiteral("org.snaprack.SnapRack"));
+    kdsa.sendMessage(data);
+#elif !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
     // No rack to hide unless the daemon is already running; opening settings
     // must not start one just for this.
     const QDBusConnection bus = QDBusConnection::sessionBus();
@@ -591,10 +603,22 @@ void FlameshotDaemon::applyRackSettingsActive(bool active,
     updateRackSettingsHidden();
 }
 
+void FlameshotDaemon::applyRackSettingsActiveSecondary(bool active)
+{
+    // KDSingleApplication messages carry no caller identity, so secondary
+    // settings windows share one refcount. A secondary dying without its
+    // release cannot be detected on these platforms; the closeEvent release
+    // covers every real close path.
+    m_settingsSecondaryCount =
+      std::max(0, m_settingsSecondaryCount + (active ? 1 : -1));
+    updateRackSettingsHidden();
+}
+
 void FlameshotDaemon::updateRackSettingsHidden()
 {
-    const bool hidden =
-      m_settingsLocalOpen || !m_settingsRemoteCallers.isEmpty();
+    const bool hidden = m_settingsLocalOpen ||
+                        !m_settingsRemoteCallers.isEmpty() ||
+                        m_settingsSecondaryCount > 0;
     if (!m_rack || !m_rack->window()) {
         // Applied by attachRackService() if the rack is started later.
         return;
@@ -844,6 +868,10 @@ void FlameshotDaemon::messageReceivedFromSecondaryInstance(
             qWarning() << "Received \"attachTextToClipboard\" from second "
                           "instance, but text is empty!";
         }
+    } else if (methodCall == QStringLiteral("rackSettingsActive")) {
+        bool active = false;
+        stream >> active;
+        FlameshotDaemon::instance()->applyRackSettingsActiveSecondary(active);
     } else {
         qWarning() << "Received unknown message from second instance:"
                    << message;

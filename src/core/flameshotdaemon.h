@@ -82,6 +82,9 @@ private:
     // `caller` is the D-Bus unique name of the process that owns the settings
     // window; empty for the daemon's own window.
     void applyRackSettingsActive(bool active, const QString& caller = {});
+    // Refcounted variant for secondary instances on macOS/Windows, whose
+    // KDSingleApplication messages carry no caller identity.
+    void applyRackSettingsActiveSecondary(bool active);
     void updateRackSettingsHidden();
     void attachScreenshotToClipboard(const QPixmap& pixmap);
 
@@ -111,6 +114,7 @@ private:
     // open the rack stays hidden.
     bool m_settingsLocalOpen = false;
     QSet<QString> m_settingsRemoteCallers;
+    int m_settingsSecondaryCount = 0;
     // Whether the "settings" source is currently set on the rack window.
     bool m_rackSettingsSourceApplied = false;
 
