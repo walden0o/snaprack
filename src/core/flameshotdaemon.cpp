@@ -537,16 +537,33 @@ void FlameshotDaemon::setRackCaptureActive(bool active)
 
 void FlameshotDaemon::setRackSettingsActive(bool active)
 {
+#if defined(Q_OS_MACOS) && defined(USE_KDSINGLEAPPLICATION)
+    // Forward unconditionally: instance() starts a mini-daemon in every
+    // macOS process that asks for it, so the local-instance check below can
+    // never distinguish the rack-hosting primary from a secondary process
+    // and the forward would never run. The primary applies the hold itself
+    // when the message loops back, so in-process settings windows (tray
+    // menu) keep working through the same path.
+    {
+        QByteArray data;
+        QDataStream stream(&data, QIODevice::WriteOnly);
+        stream << QStringLiteral("rackSettingsActive") << active;
+        auto kdsa =
+          KDSingleApplication(QStringLiteral("org.snaprack.SnapRack"));
+        kdsa.sendMessage(data);
+    }
+    return;
+#else
     if (instance()) {
         instance()->applyRackSettingsActive(active);
         return;
     }
+#endif
 
-#if defined(USE_KDSINGLEAPPLICATION) &&                                        \
-  (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+#if defined(USE_KDSINGLEAPPLICATION) && defined(Q_OS_WIN)
     // No local daemon: the settings window lives in a secondary process
-    // (`snaprack-cli.exe config` / `snaprack config` spawn one). Forward the
-    // hold to the primary instance like every other cross-process request.
+    // (`snaprack-cli.exe config` spawns one). Forward the hold to the
+    // primary instance like every other cross-process request.
     // Fire-and-forget: the rack hides a beat after the window appears rather
     // than before it, which beats wedging a closing window on a dead daemon.
     QByteArray data;
