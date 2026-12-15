@@ -44,7 +44,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            cmake ninja-build cpack \
+            cmake ninja-build \
             qt6-base-dev qt6-tools-dev qt6-tools-dev-tools \
             qt6-svg-dev qt6-l10n-tools libgl-dev \
             git g++ libxcb-xkb-dev
