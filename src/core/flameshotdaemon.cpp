@@ -121,6 +121,22 @@ FlameshotDaemon::FlameshotDaemon()
       });
 
     m_persist = !ConfigHandler().autoCloseIdleDaemon();
+
+#if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    // A settings window in another process keeps the rack hidden through an
+    // entry keyed by that process's unique bus name. Drop the entry when the
+    // process goes away, even abruptly, so the rack can never stay hidden
+    // because a settings window was killed instead of closed.
+    QDBusConnection::sessionBus().connect(
+      QStringLiteral("org.freedesktop.DBus"),
+      QStringLiteral("/org/freedesktop/DBus"),
+      QStringLiteral("org.freedesktop.DBus"),
+      QStringLiteral("NameOwnerChanged"),
+      QStringLiteral("sss"),
+      this,
+      SLOT(handleNameOwnerChanged(QString, QString, QString)));
+#endif
+
     connect(ConfigHandler::getInstance(),
             &ConfigHandler::fileChanged,
             this,
@@ -393,6 +409,12 @@ void FlameshotDaemon::quitIfIdle()
     if (m_persist) {
         return;
     }
+    // A settings window is still on screen (possibly owned by another
+    // process): the daemon must outlive it, or the window would close under
+    // the user and later module toggles would never be applied.
+    if (m_settingsLocalOpen || !m_settingsRemoteCallers.isEmpty()) {
+        return;
+    }
     if (!m_hostingClipboard && m_widgets.isEmpty()) {
         qApp->exit(E_OK);
     }
@@ -428,6 +450,9 @@ void FlameshotDaemon::attachRackService()
             quitIfIdle();
         });
     }
+    // The rack may have just been created while a settings window is open.
+    m_rackSettingsSourceApplied = false;
+    updateRackSettingsHidden();
 }
 
 void FlameshotDaemon::attachRack(const QPixmap& pixmap)
@@ -510,12 +535,130 @@ void FlameshotDaemon::setRackCaptureActive(bool active)
 #endif
 }
 
+void FlameshotDaemon::setRackSettingsActive(bool active)
+{
+#if defined(Q_OS_MACOS) && defined(USE_KDSINGLEAPPLICATION)
+    // Forward unconditionally: instance() starts a mini-daemon in every
+    // macOS process that asks for it, so the local-instance check below can
+    // never distinguish the rack-hosting primary from a secondary process
+    // and the forward would never run. The primary applies the hold itself
+    // when the message loops back, so in-process settings windows (tray
+    // menu) keep working through the same path.
+    {
+        QByteArray data;
+        QDataStream stream(&data, QIODevice::WriteOnly);
+        stream << QStringLiteral("rackSettingsActive") << active;
+        auto kdsa =
+          KDSingleApplication(QStringLiteral("org.snaprack.SnapRack"));
+        kdsa.sendMessage(data);
+    }
+    return;
+#else
+    if (instance()) {
+        instance()->applyRackSettingsActive(active);
+        return;
+    }
+#endif
+
+#if defined(USE_KDSINGLEAPPLICATION) && defined(Q_OS_WIN)
+    // No local daemon: the settings window lives in a secondary process
+    // (`snaprack-cli.exe config` spawns one). Forward the hold to the
+    // primary instance like every other cross-process request.
+    // Fire-and-forget: the rack hides a beat after the window appears rather
+    // than before it, which beats wedging a closing window on a dead daemon.
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    stream << QStringLiteral("rackSettingsActive") << active;
+    auto kdsa = KDSingleApplication(QStringLiteral("org.snaprack.SnapRack"));
+    kdsa.sendMessage(data);
+#elif !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+    // No rack to hide unless the daemon is already running; opening settings
+    // must not start one just for this.
+    const QDBusConnection bus = QDBusConnection::sessionBus();
+    if (!bus.isConnected() || !bus.interface()->isServiceRegistered(
+                                QStringLiteral("org.snaprack.SnapRack"))) {
+        return;
+    }
+    QDBusMessage m = createMethodCall(QStringLiteral("rackSettingsActive"));
+    // The caller's unique bus name lets the daemon release the rack if this
+    // process dies without closing its settings window cleanly.
+    m << active << bus.baseService();
+    checkDBusConnection(bus);
+    // Blocking on acquire: the daemon hides the rack before replying, so the
+    // settings window does not come up with the rack still on top of it. The
+    // release must not block: it fires while the window is being torn down,
+    // and nothing the caller does afterwards depends on the rack being back.
+    bus.call(m, active ? QDBus::Block : QDBus::NoBlock);
+#endif
+}
+
 void FlameshotDaemon::applyRackCaptureActive(bool active)
 {
-    if (m_rack && m_rack->window()) {
-        m_rack->window()->setCaptureActive(QStringLiteral("capture"), active);
+    if (!m_rack || !m_rack->window()) {
+        return;
+    }
+    if (m_rack->window()->setCaptureActive(QStringLiteral("capture"), active)) {
+        // The rack was on screen and is hidden now, but a compositing window
+        // manager keeps it in every grab until its next frame. Settle here,
+        // on the side that knows whether anything was hidden: in-process
+        // captures grab right after this returns, and the D-Bus reply that
+        // CLI callers wait for is only sent once this slot is over.
+        rackplatform::settleAfterHide();
     }
 }
+
+void FlameshotDaemon::applyRackSettingsActive(bool active,
+                                              const QString& caller)
+{
+    if (caller.isEmpty()) {
+        m_settingsLocalOpen = active;
+    } else if (active) {
+        m_settingsRemoteCallers.insert(caller);
+    } else {
+        m_settingsRemoteCallers.remove(caller);
+    }
+    updateRackSettingsHidden();
+}
+
+void FlameshotDaemon::applyRackSettingsActiveSecondary(bool active)
+{
+    // KDSingleApplication messages carry no caller identity, so secondary
+    // settings windows share one refcount. A secondary dying without its
+    // release cannot be detected on these platforms; the closeEvent release
+    // covers every real close path.
+    m_settingsSecondaryCount =
+      std::max(0, m_settingsSecondaryCount + (active ? 1 : -1));
+    updateRackSettingsHidden();
+}
+
+void FlameshotDaemon::updateRackSettingsHidden()
+{
+    const bool hidden = m_settingsLocalOpen ||
+                        !m_settingsRemoteCallers.isEmpty() ||
+                        m_settingsSecondaryCount > 0;
+    if (!m_rack || !m_rack->window()) {
+        // Applied by attachRackService() if the rack is started later.
+        return;
+    }
+    if (hidden == m_rackSettingsSourceApplied) {
+        return;
+    }
+    m_rackSettingsSourceApplied = hidden;
+    m_rack->window()->setCaptureActive(QStringLiteral("settings"), hidden);
+}
+
+#if !(defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+void FlameshotDaemon::handleNameOwnerChanged(const QString& name,
+                                             const QString& oldOwner,
+                                             const QString& newOwner)
+{
+    Q_UNUSED(oldOwner);
+    if (!newOwner.isEmpty() || !m_settingsRemoteCallers.remove(name)) {
+        return;
+    }
+    updateRackSettingsHidden();
+}
+#endif
 
 void FlameshotDaemon::attachScreenshotToClipboard(const QPixmap& pixmap)
 {
@@ -742,6 +885,10 @@ void FlameshotDaemon::messageReceivedFromSecondaryInstance(
             qWarning() << "Received \"attachTextToClipboard\" from second "
                           "instance, but text is empty!";
         }
+    } else if (methodCall == QStringLiteral("rackSettingsActive")) {
+        bool active = false;
+        stream >> active;
+        FlameshotDaemon::instance()->applyRackSettingsActiveSecondary(active);
     } else {
         qWarning() << "Received unknown message from second instance:"
                    << message;

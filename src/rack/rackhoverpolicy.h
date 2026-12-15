@@ -9,7 +9,9 @@
 
 // Window-free decisions behind the rack's expand/collapse behavior.
 inline constexpr int RackCollapseDelayMs = 200;
-inline constexpr int RackAnimationMs = 170;
+// Unfolding eases in over this long, leaving room for the window manager to
+// put a freshly mapped window on screen before most of the motion plays.
+inline constexpr int RackAnimationMs = 240;
 inline constexpr int RackPointerPollMs = 50;
 // The cursor must rest inside the hot zone for this long before the rack
 // expands. Passing through the top edge for unrelated clicks (window

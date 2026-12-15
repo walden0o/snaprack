@@ -30,6 +30,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <functional>
+#include <utility>
 
 namespace {
 class RackList final : public QListWidget
@@ -180,7 +181,7 @@ RackWindow::RackWindow(RackContentModel& model,
   , m_model(model)
   , m_clipboardModel(clipboardModel)
   , m_screen(QGuiApplication::primaryScreen())
-  , m_animation(this, "geometry")
+  , m_animation()
 {
     setObjectName(QStringLiteral("rack-window"));
     setAttribute(Qt::WA_TranslucentBackground);
@@ -305,12 +306,14 @@ RackWindow::RackWindow(RackContentModel& model,
     connect(m_search, &QLineEdit::textChanged, this, &RackWindow::refresh);
     connect(qApp, &QGuiApplication::screenRemoved, this, [this] {
         m_screen = QGuiApplication::primaryScreen();
-        m_animation.stop();
-        setGeometry(targetGeometry(m_expanded));
+        relayout();
     });
     m_animation.setDuration(RackAnimationMs);
-    m_animation.setEasingCurve(QEasingCurve::OutCubic);
-    connect(&m_animation, &QPropertyAnimation::finished, this, [this] {
+    connect(&m_animation,
+            &QVariantAnimation::valueChanged,
+            this,
+            [this](const QVariant& value) { applyReveal(value.toReal()); });
+    connect(&m_animation, &QAbstractAnimation::finished, this, [this] {
         m_body->setVisible(m_expanded);
         if (!m_expanded) {
             updateVisibility();
@@ -328,8 +331,7 @@ RackWindow::RackWindow(RackContentModel& model,
     connect(&m_pointerTimer, &QTimer::timeout, this, &RackWindow::trackPointer);
     m_pointerTimer.start();
     setView(View::Screenshots);
-    setGeometry(targetGeometry(false));
-    m_body->hide();
+    relayout();
 }
 
 void RackWindow::setClipboardHistoryEnabled(bool enabled)
@@ -346,10 +348,14 @@ void RackWindow::setView(View view)
     }
     m_screenshotsTab->setChecked(view == View::Screenshots);
     m_clipboardTab->setChecked(view == View::Clipboard);
-    m_ropeOverlay = new RopeOverlay(this);
-    m_ropeOverlay->setGeometry(rect());
+    if (!m_ropeOverlay) {
+        // Paints above the card list. One overlay serves every view; it must
+        // be created once instead of stacking a new one per tab switch.
+        m_ropeOverlay = new RopeOverlay(this);
+        m_ropeOverlay->setGeometry(rect());
+        m_ropeOverlay->show();
+    }
     m_ropeOverlay->raise();
-    m_ropeOverlay->show();
     retranslateUi();
 }
 
@@ -366,7 +372,7 @@ void RackWindow::showClipboardHistory()
     }
     setView(View::Clipboard);
     expand(true);
-    m_search->setFocus();
+    focusWhenVisible(m_search);
 }
 
 RackContentModel& RackWindow::currentModel() const
@@ -376,7 +382,13 @@ RackContentModel& RackWindow::currentModel() const
 
 void RackWindow::setDisplayMode(const QString& mode)
 {
+    if (m_mode == mode) {
+        // The daemon reapplies the mode on every configuration change; only
+        // a real switch may reset the expansion state.
+        return;
+    }
     m_mode = mode;
+    m_hotZoneSince.invalidate();
     if (mode == QStringLiteral("always")) {
         expand();
     } else {
@@ -390,8 +402,7 @@ void RackWindow::setPosition(const QString& position)
         return;
     }
     m_position = position;
-    m_animation.stop();
-    setGeometry(targetGeometry(m_expanded));
+    relayout();
 }
 
 // Hover mode keeps the window fully hidden while collapsed: it only
@@ -413,8 +424,9 @@ void RackWindow::updateVisibility()
     }
 }
 
-void RackWindow::setCaptureActive(const QString& source, bool active)
+bool RackWindow::setCaptureActive(const QString& source, bool active)
 {
+    const bool wasVisible = active && isVisible();
     if (active) {
         m_captureSources.insert(source);
     } else {
@@ -434,15 +446,31 @@ void RackWindow::setCaptureActive(const QString& source, bool active)
         hide();
     } else if (m_serviceEnabled) {
         m_expanded = m_mode == QStringLiteral("always");
-        setGeometry(targetGeometry(m_expanded));
-        m_body->setVisible(m_expanded);
+        relayout();
+        applyReveal(m_expanded ? 1.0 : 0.0);
         updateVisibility();
     }
+    return wasVisible;
 }
 
 void RackWindow::setServiceEnabled(bool enabled)
 {
+    if (m_serviceEnabled == enabled) {
+        return;
+    }
     m_serviceEnabled = enabled;
+    m_closeTimer.stop();
+    if (!enabled) {
+        // Drop the expanded state so a hidden rack never reappears unfolded
+        // when the module is switched back on. An expand animation still in
+        // flight would otherwise finish and leave the rack marked unfolded.
+        m_animation.stop();
+        animate(false);
+    } else if (m_mode == QStringLiteral("always") && !m_expanded) {
+        // An always-mode rack unfolds again as soon as it is enabled.
+        expand();
+    }
+    updateVisibility();
 }
 
 void RackWindow::toggle()
@@ -456,7 +484,9 @@ void RackWindow::toggle()
 
 void RackWindow::expand(bool activate)
 {
-    if (!m_captureSources.isEmpty()) {
+    // A disabled module must never put its window on screen, whatever
+    // re-applies the display mode.
+    if (!m_serviceEnabled || !m_captureSources.isEmpty()) {
         return;
     }
     m_closeTimer.stop();
@@ -468,7 +498,7 @@ void RackWindow::expand(bool activate)
     if (activate) {
         raise();
         activateWindow();
-        m_list->setFocus();
+        focusWhenVisible(m_list);
     }
 }
 
@@ -537,28 +567,99 @@ bool RackWindow::pointerInHoverArea(const QPoint& cursor) const
 
 void RackWindow::animate(bool expanded)
 {
-    const QRect target = targetGeometry(expanded);
     if (m_expanded == expanded &&
         (m_animation.state() == QAbstractAnimation::Running ||
-         geometry() == target)) {
+         m_revealed == expanded)) {
         return;
     }
     m_expanded = expanded;
+    if (!expanded) {
+        m_focusWhenRevealed = nullptr;
+    }
+    relayout();
+    m_animation.stop();
+    // Unfolding eases in: the window has just been mapped, and a compositing
+    // window manager needs a few frames before it shows a new window, so an
+    // animation that starts fast is half over by the time it can be seen.
+    // Folding plays on a window that is already on screen and starts at once.
+    m_animation.setEasingCurve(expanded ? QEasingCurve::InOutCubic
+                                        : QEasingCurve::OutCubic);
+    m_animation.setStartValue(m_revealProgress);
+    m_animation.setEndValue(expanded ? 1.0 : 0.0);
+    m_animation.start();
+}
+
+// The window is never resized while it is on screen. Resizing a top-level
+// window goes through the window manager and makes the compositor recreate
+// the window on every frame, which drops most of them: measured on X11 with
+// Muffin, a geometry animation took about 200 ms to appear at all and then
+// played in two jumps. Only the visible part of the contents moves instead.
+void RackWindow::applyReveal(qreal progress)
+{
+    const QRegion was(m_reveal);
+    m_revealProgress = progress;
+    m_revealed = progress >= 1.0;
+    // Grows from the collapsed handle's spot to the whole window.
+    const QRect start = targetGeometry(false).translated(-pos());
+    m_reveal =
+      QRect(qRound(start.x() * (1.0 - progress)),
+            qRound(start.y() * (1.0 - progress)),
+            qRound(start.width() + (width() - start.width()) * progress),
+            qRound(start.height() + (height() - start.height()) * progress));
+
+    const QRect bodyReveal = m_reveal.intersected(m_body->geometry());
+    // Until the reveal reaches the body none of it may show. A mask cannot
+    // express "nothing": an empty region clears the mask.
+    m_body->setVisible(!bodyReveal.isEmpty());
+    if (!bodyReveal.isEmpty() && m_focusWhenRevealed) {
+        // The body just became able to take focus.
+        QWidget* widget = std::exchange(m_focusWhenRevealed, nullptr);
+        widget->setFocus();
+    }
+    if (!bodyReveal.isEmpty()) {
+        if (bodyReveal == m_body->geometry()) {
+            m_body->clearMask();
+        } else {
+            m_body->setMask(QRegion(bodyReveal.translated(-m_body->pos())));
+        }
+    }
+    if (m_ropeOverlay) {
+        if (m_revealed) {
+            m_ropeOverlay->clearMask();
+        } else {
+            m_ropeOverlay->setMask(QRegion(m_reveal));
+        }
+    }
+    update(was ^ QRegion(m_reveal));
+}
+
+void RackWindow::relayout()
+{
     const QRect panel = targetGeometry(true);
     m_body->setGeometry(8, 22, panel.width() - 16, panel.height() - 28);
-    if (expanded) {
-        m_body->show();
+    setGeometry(panel);
+    if (m_ropeOverlay) {
+        m_ropeOverlay->setGeometry(rect());
     }
-    m_animation.stop();
-    m_animation.setStartValue(geometry());
-    m_animation.setEndValue(target);
-    m_animation.start();
-    update();
+    applyReveal(m_revealProgress);
+}
+
+void RackWindow::focusWhenVisible(QWidget* widget)
+{
+    if (m_body->isVisible()) {
+        widget->setFocus();
+    } else {
+        m_focusWhenRevealed = widget;
+    }
 }
 
 void RackWindow::trackPointer()
 {
-    if (!m_serviceEnabled || !m_captureSources.isEmpty()) {
+    // Nothing to track while hidden, during a capture, or in always mode,
+    // where the pointer never expands or collapses anything: skip the two X
+    // server round trips per tick.
+    if (!m_serviceEnabled || !m_captureSources.isEmpty() ||
+        rackDisplayModeFromName(m_mode) != RackDisplayMode::Hover) {
         return;
     }
     const QPoint cursor = QCursor::pos();
@@ -677,8 +778,7 @@ void RackWindow::refresh()
                                         .arg(value.image.height())
                                     : time);
             item->setToolTip(tr("Click to copy image; drag to share"));
-            item->setIcon(QPixmap::fromImage(value.image.scaled(
-              288, 200, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+            item->setIcon(thumbnail(value));
         }
         if (value.id == selected) {
             m_list->setCurrentItem(item);
@@ -698,6 +798,30 @@ void RackWindow::refresh()
     }
     m_empty->setVisible(m_list->count() == 0);
     m_list->setVisible(m_list->count() > 0);
+    // Forget the thumbnails of entries that were removed or trimmed.
+    for (auto it = m_thumbnails.begin(); it != m_thumbnails.end();) {
+        if (m_model.contains(it.key()) || m_clipboardModel.contains(it.key())) {
+            ++it;
+        } else {
+            it = m_thumbnails.erase(it);
+        }
+    }
+}
+
+QIcon RackWindow::thumbnail(const RackEntry& entry)
+{
+    // An entry's image never changes once it has an id, and downscaling a
+    // full-resolution capture is by far the most expensive step of a
+    // refresh, which every keystroke in the search box triggers: scale each
+    // entry once and keep the result until the entry is gone.
+    const auto cached = m_thumbnails.constFind(entry.id);
+    if (cached != m_thumbnails.constEnd()) {
+        return *cached;
+    }
+    const QIcon icon = QPixmap::fromImage(entry.image.scaled(
+      288, 200, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    m_thumbnails.insert(entry.id, icon);
+    return icon;
 }
 
 std::optional<RackEntry> RackWindow::entry(const QString& id) const
@@ -864,6 +988,10 @@ void RackWindow::paintEvent(QPaintEvent*)
 {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
+    if (!m_revealed) {
+        // While animating only the revealed part of the capsule exists.
+        painter.setClipRegion(QRegion(m_reveal));
+    }
     const QRectF bodyRect = QRectF(rect()).adjusted(0.5, -12, -0.5, -0.5);
     QLinearGradient bodyGrad(bodyRect.topLeft(), bodyRect.bottomLeft());
     QColor windowColor = palette().color(QPalette::Window);
@@ -963,6 +1091,7 @@ void RackWindow::keyPressEvent(QKeyEvent* event)
             return;
         }
         if (selected && event->key() == Qt::Key_Delete) {
+            removeExportedFile(selected->id);
             currentModel().remove(selected->id);
             return;
         }

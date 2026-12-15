@@ -42,3 +42,10 @@ bool FlameshotDBusAdapter::rackCaptureActive(bool active)
     FlameshotDaemon::instance()->applyRackCaptureActive(active);
     return true;
 }
+
+bool FlameshotDBusAdapter::rackSettingsActive(bool active,
+                                              const QString& caller)
+{
+    FlameshotDaemon::instance()->applyRackSettingsActive(active, caller);
+    return true;
+}

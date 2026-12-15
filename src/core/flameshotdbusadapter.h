@@ -22,4 +22,7 @@ public slots:
     Q_NOREPLY void attachPin(const QByteArray& data);
     Q_NOREPLY void hangScreenshot(const QByteArray& data);
     bool rackCaptureActive(bool active);
+    // `caller` is the unique bus name of the settings window's process, so
+    // the daemon can drop the hold when that process disconnects.
+    bool rackSettingsActive(bool active, const QString& caller);
 };

@@ -7,6 +7,7 @@
 #include <QMimeData>
 #include <QUuid>
 #include <algorithm>
+#include <utility>
 
 bool clipboardExcludedFromHistory(const QMimeData& data)
 {
@@ -75,6 +76,8 @@ bool RackContentModel::add(QString text, QImage image)
         hash.addData(QByteArray::number(image.width()) + ':' +
                      QByteArray::number(image.height()));
         for (int row = 0; row < image.height(); ++row) {
+            // QByteArrayView overloads of addData() only exist since Qt 6.5;
+            // the deb builds on Ubuntu 22.04's Qt 6.2.
             hash.addData(
               reinterpret_cast<const char*>(image.constScanLine(row)),
               qsizetype(image.width()) * 4);
@@ -97,8 +100,14 @@ bool RackContentModel::add(QString text, QImage image)
                         digest,
                         QDateTime::currentDateTimeUtc() });
     trim();
+    m_staleIds.insert(id);
     emit changed();
     return true;
+}
+
+QSet<QString> RackContentModel::takeStaleIds()
+{
+    return std::exchange(m_staleIds, {});
 }
 
 int RackContentModel::limit() const

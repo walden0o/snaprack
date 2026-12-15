@@ -80,7 +80,9 @@ void migrateLegacyRackStorage()
     }
 }
 
-void persistModel(const RackContentModel& model, const QString& name)
+void persistModel(const RackContentModel& model,
+                  const QString& name,
+                  const QSet<QString>& staleIds)
 {
     QDir dir = rackStorageDir(name);
     QSet<QString> live;
@@ -122,10 +124,19 @@ void persistModel(const RackContentModel& model, const QString& name)
         if (!payloadOk) {
             continue;
         }
-        // Rewrite meta every time: re-added entries keep their id but get
-        // a fresh createdUtc, which must reach disk for restore ordering.
         const QString metaPath =
           dir.filePath(entry.id + QStringLiteral(".meta"));
+        // Only entries added since the last persist need their sidecar
+        // written: a re-added entry keeps its id but gets a fresh createdUtc,
+        // which must reach disk for restore ordering. Rewriting the meta of
+        // every entry stalled the daemon for most of a second each time the
+        // history was full. The staleness is consumed before the write,
+        // though, so an entry whose sidecar never landed (a failed write, a
+        // crash mid-persist) would never be written at all: fall back to the
+        // file's absence, which costs one stat per entry.
+        if (!staleIds.contains(entry.id) && QFile::exists(metaPath)) {
+            continue;
+        }
         QSettings meta(metaPath, QSettings::IniFormat);
         meta.setValue(QStringLiteral("createdUtc"),
                       entry.createdUtc.toString(Qt::ISODateWithMs));
@@ -267,10 +278,13 @@ void RackService::ensureStarted()
             m_clipboardModel.restore(loadEntries(QStringLiteral("clipboard")));
         }
         connect(&m_model, &RackContentModel::changed, this, [this] {
-            persistModel(m_model, QStringLiteral("screenshots"));
+            persistModel(
+              m_model, QStringLiteral("screenshots"), m_model.takeStaleIds());
         });
         connect(&m_clipboardModel, &RackContentModel::changed, this, [this] {
-            persistModel(m_clipboardModel, QStringLiteral("clipboard"));
+            persistModel(m_clipboardModel,
+                         QStringLiteral("clipboard"),
+                         m_clipboardModel.takeStaleIds());
         });
     }
     setEnabled(ConfigHandler().rackEnabled());
@@ -310,12 +324,18 @@ void RackService::setClipboardHistoryEnabled(bool enabled)
     if (m_window) {
         m_window->setClipboardHistoryEnabled(enabled);
     }
-    if (!enabled) {
-        // Turning the feature off also drops anything already collected,
-        // in memory and on disk.
-        m_clipboardModel.clear();
-        wipeStorage(QStringLiteral("clipboard"));
+    const bool wasEnabled = m_clipboardHistoryEnabled.value_or(true);
+    m_clipboardHistoryEnabled = enabled;
+    if (enabled || !wasEnabled) {
+        // The daemon reapplies the setting on every configuration change;
+        // only the switch to "off" may wipe, once.
+        return;
     }
+    // Turning the feature off also drops anything already collected, in
+    // memory and on disk. A daemon starting with the feature off passes here
+    // too, clearing whatever an earlier run may have left behind.
+    m_clipboardModel.clear();
+    wipeStorage(QStringLiteral("clipboard"));
 }
 
 RackWindow* RackService::window() const
@@ -349,17 +369,51 @@ void RackService::copyToClipboard(const RackEntry& entry)
         mime->setImageData(entry.image);
     }
     clipboard->setMimeData(mime);
-    setClipboardBlocked(false);
+    // dataChanged is delivered asynchronously on Windows and macOS: lifting
+    // the block right here would race the signal, and this very copy would
+    // be filed as a new clipboard change, bumping the entry to the top of
+    // the history. Stay blocked until the signal for this write has been
+    // consumed; the timer covers the signal never arriving (a clipboard
+    // manager swallowing it), and a foreign copy landing in the window is
+    // the acceptable cost.
+    ++m_clipboardPendingSelfWrites;
+    QTimer::singleShot(2000, this, [this] {
+        // Last-resort reset: if some write never produced a signal the
+        // history must not stay deaf forever. Resetting early only revives
+        // the re-bump in that corner, which is the benign failure.
+        m_clipboardPendingSelfWrites = 0;
+        m_clipboardBlocked = false;
+    });
+#ifdef Q_OS_MACOS
+    // The pasteboard poller does not see the blocked flag: on its next tick
+    // it would report this very write as a new clipboard change and file the
+    // copied entry again (bumping it to the top of the history). Adopt the
+    // new change count as the baseline instead.
+    m_lastPasteboardChangeCount = macPasteboardChangeCount();
+#endif
 }
 
 void RackService::setClipboardBlocked(bool blocked)
 {
     m_clipboardBlocked = blocked;
+    if (!blocked) {
+        m_clipboardPendingSelfWrites = 0;
+    }
 }
 
 void RackService::onClipboardChanged()
 {
-    if (m_clipboardBlocked || !ConfigHandler().rackClipboardHistory()) {
+    if (m_clipboardBlocked) {
+        // The change announcing our own copy: consume it and lift the block.
+        if (m_clipboardPendingSelfWrites > 0) {
+            --m_clipboardPendingSelfWrites;
+            if (m_clipboardPendingSelfWrites == 0) {
+                m_clipboardBlocked = false;
+            }
+        }
+        return;
+    }
+    if (!ConfigHandler().rackClipboardHistory()) {
         return;
     }
     const QMimeData* data = QGuiApplication::clipboard()->mimeData();

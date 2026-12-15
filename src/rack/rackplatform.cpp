@@ -4,6 +4,7 @@
 #include "rackplatform.h"
 
 #include <QGuiApplication>
+#include <QThread>
 
 #if defined(Q_OS_MACOS)
 #include <objc/message.h>
@@ -78,6 +79,27 @@ bool mouseButtonsPressed()
                       XCB_KEY_BUT_MASK_BUTTON_5)) != 0;
     free(reply);
     return pressed;
+#endif
+}
+
+void settleAfterHide()
+{
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    // These platforms handle the settle in the daemon's capture path.
+#else
+    if (qGuiApp) {
+        auto* x11 =
+          qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+        if (x11 && x11->connection()) {
+            // Any round trip flushes the request buffer and returns once the
+            // server has executed everything queued before it, the hide
+            // included.
+            xcb_connection_t* connection = x11->connection();
+            free(xcb_get_input_focus_reply(
+              connection, xcb_get_input_focus(connection), nullptr));
+        }
+    }
+    QThread::msleep(CompositorSettleMs);
 #endif
 }
 
