@@ -33,6 +33,10 @@ public:
     // is missing or stale. Entries restored from disk are never reported:
     // their sidecar was read from the same storage moments earlier.
     [[nodiscard]] QSet<QString> takeStaleIds();
+    // Called by RackService once the entry's payload is on disk: remember
+    // where the image lives and drop the decoded full-resolution copy it was
+    // added with. Entries are decoded again on demand.
+    void markPersisted(const QString& id, const QString& imagePath);
     void setLimit(int limit);
     void remove(const QString& id);
     void clear();
