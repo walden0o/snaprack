@@ -546,18 +546,20 @@ void FlameshotDaemon::setRackSettingsActive(bool active)
     // No rack to hide unless the daemon is already running; opening settings
     // must not start one just for this.
     const QDBusConnection bus = QDBusConnection::sessionBus();
-    if (!bus.isConnected() ||
-        !bus.interface()->isServiceRegistered(
-          QStringLiteral("org.snaprack.SnapRack"))) {
+    if (!bus.isConnected() || !bus.interface()->isServiceRegistered(
+                                QStringLiteral("org.snaprack.SnapRack"))) {
         return;
     }
     QDBusMessage m = createMethodCall(QStringLiteral("rackSettingsActive"));
     // The caller's unique bus name lets the daemon release the rack if this
     // process dies without closing its settings window cleanly.
     m << active << bus.baseService();
-    // Blocking: the daemon hides the rack before replying, so the settings
-    // window does not come up with the rack still on top of it.
-    call(m);
+    checkDBusConnection(bus);
+    // Blocking on acquire: the daemon hides the rack before replying, so the
+    // settings window does not come up with the rack still on top of it. The
+    // release must not block: it fires while the window is being torn down,
+    // and nothing the caller does afterwards depends on the rack being back.
+    bus.call(m, active ? QDBus::Block : QDBus::NoBlock);
 #endif
 }
 

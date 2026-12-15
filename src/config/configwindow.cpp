@@ -16,6 +16,7 @@
 #include "utils/pathinfo.h"
 
 #include <QApplication>
+#include <QCloseEvent>
 #include <QFile>
 #include <QFileSystemWatcher>
 #include <QGuiApplication>
@@ -212,6 +213,12 @@ void ConfigWindow::syncNavRows()
         // stacking the 40px rows on top of each other.
         m_navList->doItemsLayout();
     }
+}
+
+void ConfigWindow::closeEvent(QCloseEvent* event)
+{
+    emit closing();
+    QWidget::closeEvent(event);
 }
 
 void ConfigWindow::keyPressEvent(QKeyEvent* e)

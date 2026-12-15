@@ -124,16 +124,19 @@ void persistModel(const RackContentModel& model,
         if (!payloadOk) {
             continue;
         }
+        const QString metaPath =
+          dir.filePath(entry.id + QStringLiteral(".meta"));
         // Only entries added since the last persist need their sidecar
         // written: a re-added entry keeps its id but gets a fresh createdUtc,
         // which must reach disk for restore ordering. Rewriting the meta of
         // every entry stalled the daemon for most of a second each time the
-        // history was full.
-        if (!staleIds.contains(entry.id)) {
+        // history was full. The staleness is consumed before the write,
+        // though, so an entry whose sidecar never landed (a failed write, a
+        // crash mid-persist) would never be written at all: fall back to the
+        // file's absence, which costs one stat per entry.
+        if (!staleIds.contains(entry.id) && QFile::exists(metaPath)) {
             continue;
         }
-        const QString metaPath =
-          dir.filePath(entry.id + QStringLiteral(".meta"));
         QSettings meta(metaPath, QSettings::IniFormat);
         meta.setValue(QStringLiteral("createdUtc"),
                       entry.createdUtc.toString(Qt::ISODateWithMs));

@@ -364,6 +364,9 @@ void Flameshot::config()
         // settings window is up, or it covers the settings page. Released
         // when the window is destroyed, whether closed or on app exit.
         FlameshotDaemon::setRackSettingsActive(true);
+        connect(m_configWindow, &ConfigWindow::closing, this, [] {
+            FlameshotDaemon::setRackSettingsActive(false);
+        });
         connect(m_configWindow, &QObject::destroyed, this, [] {
             FlameshotDaemon::setRackSettingsActive(false);
         });

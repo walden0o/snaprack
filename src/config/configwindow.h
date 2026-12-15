@@ -24,9 +24,14 @@ public:
 
 signals:
     void updateChildren();
+    // Emitted when the user closes the window, before destruction. Owners
+    // that hold resources for the window's lifetime must listen to this
+    // rather than destroyed(): the process can outlive the window.
+    void closing();
 
 protected:
     void keyPressEvent(QKeyEvent*);
+    void closeEvent(QCloseEvent* event) override;
     void showEvent(QShowEvent* event) override;
 
 private:

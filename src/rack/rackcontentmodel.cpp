@@ -76,9 +76,11 @@ bool RackContentModel::add(QString text, QImage image)
         hash.addData(QByteArray::number(image.width()) + ':' +
                      QByteArray::number(image.height()));
         for (int row = 0; row < image.height(); ++row) {
-            hash.addData(QByteArrayView(
+            // QByteArrayView overloads of addData() only exist since Qt 6.5;
+            // the deb builds on Ubuntu 22.04's Qt 6.2.
+            hash.addData(
               reinterpret_cast<const char*>(image.constScanLine(row)),
-              qsizetype(image.width()) * 4));
+              qsizetype(image.width()) * 4);
         }
     }
     const QByteArray digest = hash.result();
