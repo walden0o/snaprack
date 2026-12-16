@@ -322,8 +322,16 @@ pub fn annotate(
     let mut frame = vec![0u8; canvas.len()];
     let mut undo: Vec<Undo> = Vec::new();
     let mut tool = Tool::Pencil;
-    let color = [255u8, 0, 0, 255];
-    let thickness: i32 = 4;
+    let palette: [[u8; 4]; 6] = [
+        [255, 0, 0, 255],
+        [0, 180, 0, 255],
+        [0, 90, 255, 255],
+        [255, 215, 0, 255],
+        [255, 140, 0, 255],
+        [255, 255, 255, 255],
+    ];
+    let mut color = palette[0];
+    let mut thickness: i32 = 4;
 
     let mut dragging = false;
     let mut drag_start: (i32, i32) = (0, 0);
@@ -334,7 +342,7 @@ pub fn annotate(
 
     let paint = |tool: Tool, canvas: &Vec<u8>, preview: &mut Vec<u8>, frame: &mut Vec<u8>,
                   dragging: bool, drag_start: (i32, i32), cur: (i32, i32), stroke: &Vec<(i32, i32)>,
-                  text_edit: Option<&TextEdit>| {
+                  text_edit: Option<&TextEdit>, color: [u8; 4], thickness: i32| {
         let use_preview = dragging || text_edit.is_some();
         if use_preview {
             preview.copy_from_slice(canvas);
@@ -362,14 +370,14 @@ pub fn annotate(
         draw_toolbar(frame, w, h, tool);
     };
 
-    paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref());
+    paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
     put(conn, win, gc, screen.root_depth, width, height, &frame);
 
     loop {
         let ev = conn.wait_for_event().map_err(|e| format!("wait_for_event: {e}"))?;
         match ev {
             Event::Expose(_) => {
-                paint(tool, &canvas, &mut preview, &mut frame, dragging, drag_start, cur, &stroke, text_edit.as_ref());
+                paint(tool, &canvas, &mut preview, &mut frame, dragging, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
                 put(conn, win, gc, screen.root_depth, width, height, &frame);
             }
             Event::ButtonPress(bp) if bp.detail == 1 => {
@@ -392,7 +400,7 @@ pub fn annotate(
                     stroke.clear();
                     stroke.push(drag_start);
                 }
-                paint(tool, &canvas, &mut preview, &mut frame, dragging, drag_start, cur, &stroke, text_edit.as_ref());
+                paint(tool, &canvas, &mut preview, &mut frame, dragging, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
                 put(conn, win, gc, screen.root_depth, width, height, &frame);
             }
             Event::MotionNotify(m) => {
@@ -401,7 +409,7 @@ pub fn annotate(
                     if tool == Tool::Pencil {
                         stroke.push(cur);
                     }
-                    paint(tool, &canvas, &mut preview, &mut frame, dragging, drag_start, cur, &stroke, text_edit.as_ref());
+                    paint(tool, &canvas, &mut preview, &mut frame, dragging, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
                     put(conn, win, gc, screen.root_depth, width, height, &frame);
                 }
             }
@@ -436,7 +444,7 @@ pub fn annotate(
                     }
                     undo.push(Undo { x: bx as u32, y: by as u32, w: bw as u32, h: bh as u32, data: prev });
                 }
-                paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref());
+                paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
                 put(conn, win, gc, screen.root_depth, width, height, &frame);
             }
             Event::KeyPress(kp) => {
@@ -461,7 +469,7 @@ pub fn annotate(
                     } else if let Some(c) = key_printable(conn, kp.detail, kp.state) {
                         if let Some(te) = text_edit.as_mut() { te.text.push(c); }
                     }
-                    paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref());
+                    paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
                     put(conn, win, gc, screen.root_depth, width, height, &frame);
                     continue;
                 }
@@ -476,21 +484,26 @@ pub fn annotate(
                         'i' => tool = Tool::Invert,
                         't' => tool = Tool::Text,
                         'n' => tool = Tool::Counter,
+                        '1'..='6' => color = palette[(c as u8 - b'1') as usize],
+                        '[' => thickness = (thickness - 1).max(1),
+                        ']' => thickness = (thickness + 1).min(20),
+                        'c' if kp.state.contains(x11rb::protocol::xproto::KeyButMask::CONTROL) => {
+                            let out = crop_region(&canvas, w, sel);
+                            copy_to_clipboard(&out, sel.w, sel.h);
+                            cleanup(conn, win);
+                            return Ok(Some(out));
+                        }
                         'z' => {
                             if kp.state.contains(x11rb::protocol::xproto::KeyButMask::CONTROL) {
                                 if let Some(u) = undo.pop() {
                                     put_region(&mut canvas, w, u.x as usize, u.y as usize, u.w as usize, u.h as usize, &u.data);
-                                    paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref());
+                                    paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
                                     put(conn, win, gc, screen.root_depth, width, height, &frame);
                                 }
                             }
                         }
                         '\r' | '\n' => {
-                            let mut out = Vec::with_capacity(sel.w as usize * sel.h as usize * 4);
-                            for y in 0..sel.h as usize {
-                                let row = (sel.y as usize + y) * w * 4 + sel.x as usize * 4;
-                                out.extend_from_slice(&canvas[row..row + sel.w as usize * 4]);
-                            }
+                            let out = crop_region(&canvas, w, sel);
                             cleanup(conn, win);
                             return Ok(Some(out));
                         }
@@ -827,7 +840,7 @@ fn draw_counter(buf: &mut [u8], w: usize, h: usize, cx: i32, cy: i32, n: i32, co
 fn draw_toolbar(frame: &mut [u8], w: usize, h: usize, tool: Tool) {
     // A one-line hint strip at the top-left of the display: the "toolbar" is
     // text-only for now (keyboard driven), so no widget layer is needed.
-    let text = "p pen  l line  a arrow  r rect  e ellipse  b pixel  i invert  t text  n counter   Ctrl+Z undo  Enter save  Esc cancel";
+    let text = "p pen  l line  a arrow  r rect  e ellipse  b pixel  i invert  t text  n counter  1-6 color  [ ] size  Ctrl+Z undo  Ctrl+C copy  Enter save  Esc cancel";
     let size = 14.0f32;
     let (_, _, tw, th) = text_bbox(0, 0, text, size);
     let x0 = 8i32;
@@ -856,4 +869,40 @@ fn tool_label(t: Tool) -> &'static str {
         Tool::Text => "text",
         Tool::Counter => "counter",
     }
+}
+
+
+fn crop_region(canvas: &[u8], w: usize, sel: Selection) -> Vec<u8> {
+    let mut out = Vec::with_capacity(sel.w as usize * sel.h as usize * 4);
+    for y in 0..sel.h as usize {
+        let row = (sel.y as usize + y) * w * 4 + sel.x as usize * 4;
+        out.extend_from_slice(&canvas[row..row + sel.w as usize * 4]);
+    }
+    out
+}
+
+fn encode_png(width: u16, height: u16, rgba: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, width as u32, height as u32);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header().ok()?;
+        w.write_image_data(rgba).ok()?;
+    }
+    Some(out)
+}
+
+fn copy_to_clipboard(rgba: &[u8], width: u16, height: u16) {
+    // Spawn the system xclip helper (optional; present on most X11 desktops)
+    // with the PNG on the CLIPBOARD selection. A missing helper only warns.
+    let Some(png) = encode_png(width, height, rgba) else { return; };
+    let path = std::env::temp_dir().join(format!("snaprack-lite-clip-{}.png", std::process::id()));
+    if std::fs::write(&path, png).is_err() {
+        return;
+    }
+    let _ = std::process::Command::new("xclip")
+        .args(["-selection", "clipboard", "-t", "image/png", "-i"])
+        .arg(&path)
+        .spawn();
 }

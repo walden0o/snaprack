@@ -16,7 +16,8 @@ cargo run --release -- gui --path /tmp/shot.png   # select + annotate (Esc cance
 ```
 
 Annotation keys: `p` pencil, `l` line, `a` arrow, `r` rect, `e` ellipse,
-`b` pixelate, `i` invert, `t` text, `n` counter, Ctrl+Z undo, Enter confirm,
+`b` pixelate, `i` invert, `t` text, `n` counter, `1`-`6` palette color,
+`[`/`]` thickness, Ctrl+Z undo, Ctrl+C copy to clipboard, Enter confirm,
 Esc cancel. A text hint strip at the top-left shows the current tool (the
 toolbar is keyboard-driven for now). Text is rendered with fontdue using a
 system font (DejaVu Sans / Noto).
