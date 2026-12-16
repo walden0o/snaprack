@@ -17,7 +17,7 @@ Status of the no-Qt build against the Qt build. Updated as milestones land.
 | Save to file | yes | **yes (tested)** | `--path` |
 | Copy to clipboard | yes | **yes, via xclip** | owner is xclip, not the GUI process |
 | Pin/anchor windows | yes | no | |
-| Launcher window | yes | no | |
+| Launcher window | yes | **yes** | keyboard/mouse menu: Capture/Screen/Full/Settings |
 | Delayed capture | yes | no | |
 | Daemon (resident) | yes | **yes (tested)** | 4.1 MB RSS / 2.0 MB PSS |
 | Clipboard history (text/image) | yes | **yes (tested)** | XFixes, same storage layout |

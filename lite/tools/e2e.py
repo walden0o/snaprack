@@ -382,6 +382,29 @@ def test_hotkey(env, tmp):
     log.close()
 
 
+def test_launcher(env, tmp):
+    if not HAVE_XLIB:
+        return
+    p = env.popen(["launcher"], stdout=subprocess.DEVNULL)
+    time.sleep(0.9)
+    d = env.x()
+    found = False
+    for w in d.screen().root.query_tree().children:
+        try:
+            g = w.get_geometry()
+            if w.get_attributes().map_state == X.IsViewable and g.width == 420 and g.height == 260:
+                found = True
+        except Exception:
+            pass
+    check("launcher window shows", found)
+    key(d, "Escape")
+    try:
+        p.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        p.kill()
+    check("launcher Esc closes", p.returncode == 0)
+
+
 def test_portal(env, tmp):
     """Wayland path: drive a mock xdg-desktop-portal over the private bus."""
     if not env.dbus:
@@ -461,6 +484,7 @@ def main():
         test_cli(env, tmp)
         test_gui(env, tmp)
         test_settings(env, tmp)
+        test_launcher(env, tmp)
         test_daemon(env, tmp)
         test_hotkey(env, tmp)
         test_portal(env, tmp)

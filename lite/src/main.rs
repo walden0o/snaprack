@@ -13,6 +13,7 @@ use platform::x11::{connect_with_monitors, grab, xft_dpi};
 mod config;
 mod daemon;
 mod hotkey;
+mod launcher;
 mod overlay;
 mod platform;
 mod portal;
@@ -30,6 +31,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("config") => match settings::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => fail(&err),
+        },
+        Some("launcher") => match launcher::run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => fail(&err),
         },
@@ -102,6 +107,7 @@ usage:
   snaprack-lite gui [--path FILE]              select a region interactively
   snaprack-lite daemon                         run the background daemon (clipboard history)
   snaprack-lite config                         open the settings window
+  snaprack-lite launcher                       open the launcher window
   snaprack-lite portal-screenshot [--path FILE]  Wayland: capture via xdg-desktop-portal
   snaprack-lite portal-shortcut [ID [DESC]]      Wayland: global shortcut via xdg-desktop-portal
   snaprack-lite --version
