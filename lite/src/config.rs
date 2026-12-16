@@ -57,3 +57,53 @@ impl Config {
         }
     }
 }
+
+/// Replace (or append) a boolean key in the INI file, keeping everything
+/// else intact.
+pub fn set_bool(section: &str, key: &str, value: bool) {
+    let path = config_path();
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+
+    // Locate the section header and where its body ends.
+    let header = format!("[{section}]");
+    let header_idx = lines.iter().position(|l| l.trim() == header);
+    let value_line = format!("{key}={}", if value { "true" } else { "false" });
+    if let Some(h) = header_idx {
+        let end = lines
+            .iter()
+            .enumerate()
+            .skip(h + 1)
+            .find(|(_, l)| l.trim().starts_with('[') && l.trim().ends_with(']'))
+            .map(|(i, _)| i)
+            .unwrap_or(lines.len());
+        let existing = (h + 1..end).find(|&i| {
+            lines[i]
+                .split_once('=')
+                .map(|(k, _)| k.trim() == key)
+                .unwrap_or(false)
+        });
+        match existing {
+            Some(i) => lines[i] = value_line,
+            None => {
+                // Insert right after the last non-empty line of the section.
+                let mut at = end;
+                while at > h + 1 && lines[at - 1].trim().is_empty() {
+                    at -= 1;
+                }
+                lines.insert(at, value_line);
+            }
+        }
+    } else {
+        if !lines.is_empty() && !lines.last().map(|l| l.trim().is_empty()).unwrap_or(true) {
+            lines.push(String::new());
+        }
+        lines.push(header);
+        lines.push(value_line);
+    }
+
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&path, lines.join("\n") + "\n");
+}

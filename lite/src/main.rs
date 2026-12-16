@@ -18,6 +18,7 @@ mod daemon;
 mod hotkey;
 mod overlay;
 mod rack;
+mod settings;
 mod tray;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -29,6 +30,10 @@ fn main() -> ExitCode {
             println!("snaprack-lite {VERSION}");
             ExitCode::SUCCESS
         }
+        Some("config") => match settings::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => fail(&err),
+        },
         Some("daemon") => match daemon::run_daemon() {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => fail(&err),
@@ -81,6 +86,7 @@ usage:
   snaprack-lite region --region X,Y,W,H|WxH+X+Y [--path FILE]
   snaprack-lite gui [--path FILE]              select a region interactively
   snaprack-lite daemon                         run the background daemon (clipboard history)
+  snaprack-lite config                         open the settings window
   snaprack-lite --version
 "
     );

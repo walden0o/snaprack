@@ -54,8 +54,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn spawn_gui() {
+    spawn_subcommand("gui");
+}
+
+fn spawn_subcommand(arg: &str) {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).arg("gui").spawn();
+        let _ = std::process::Command::new(exe).arg(arg).spawn();
     }
 }
 
@@ -152,7 +156,11 @@ impl MenuBar {
         let mut root_props: HashMap<String, Value<'static>> = HashMap::new();
         root_props.insert("children-display".into(), Value::from("submenu"));
         let children = if parent_id == 0 {
-            vec![menu_item(1, "Capture"), menu_item(2, "Quit")]
+            vec![
+                menu_item(1, "Capture"),
+                menu_item(3, "Settings"),
+                menu_item(2, "Quit"),
+            ]
         } else {
             Vec::new()
         };
@@ -170,7 +178,8 @@ impl MenuBar {
     fn event(&self, id: i32, event_id: &str, _data: Value<'_>, _timestamp: u32) {
         if event_id == "clicked" {
             match id {
-                1 => spawn_gui(),
+                1 => spawn_subcommand("gui"),
+                3 => spawn_subcommand("config"),
                 2 => std::process::exit(0),
                 _ => {}
             }

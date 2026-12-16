@@ -66,3 +66,12 @@ registers with `org.kde.StatusNotifierWatcher`. Left click (Activate) and
 ContextMenu launch `snaprack-lite gui`. A minimal `com.canonical.dbusmenu`
 object at `/MenuBar` offers Capture and Quit. Measured: daemon RSS 4.1 MB, idle CPU
 0 ticks over 10 s.
+
+## M3-c: settings window
+
+`snaprack-lite config` opens a 560x400 keyboard-driven settings window
+(Up/Down select, Space/Enter toggle, S save, Esc close). It reads and rewrites
+`snaprack.ini` in place (only the touched keys change; everything else is
+preserved). Measured: RSS 4.7 MB / PSS 2.7 MB.
+
+The tray menu now offers Capture / Settings / Quit.
