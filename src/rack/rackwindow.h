@@ -95,6 +95,7 @@ private:
     [[nodiscard]] std::optional<RackEntry> entry(const QString& id) const;
     [[nodiscard]] QIcon thumbnail(const RackEntry& entry);
     QString exportEntry(const RackEntry& value);
+    QString exportImage(const RackEntry& value, const QImage& image);
     void removeExportedFile(const QString& id);
     void purgeExportedFiles();
     [[nodiscard]] static QDir exportDirectory();

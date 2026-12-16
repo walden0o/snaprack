@@ -30,6 +30,7 @@
 #include <QSizePolicy>
 #include <QStackedWidget>
 #include <QVBoxLayout>
+#include <utility>
 
 namespace {
 // The sidebar rows are hand-sized (see ConfigWindow::syncNavRows). The size
@@ -90,82 +91,67 @@ ConfigWindow::ConfigWindow(QWidget* parent)
     // Modules (landing page) — hidden where the rack platform is
     // unsupported (e.g. Wayland), since its toggles would be dead switches.
     if (rackplatform::rackSupported()) {
-        m_modulesPage = new ModulesPage();
-        addPage(m_modulesPage,
+        addPage([] { return new ModulesPage(); },
+                [](QWidget* page) {
+                    static_cast<ModulesPage*>(page)->updateComponents();
+                },
                 QIcon(QStringLiteral(":/img/settings/nav_modules.svg")),
-                tr("Modules"),
-                m_modulesTab);
+                tr("Modules"));
     }
 
     // general
-    m_generalConfig = new GeneralConf();
-    addPage(m_generalConfig,
+    addPage([] { return new GeneralConf(); },
+            [](QWidget* page) {
+                static_cast<GeneralConf*>(page)->updateComponents();
+            },
             QIcon(modifier + "config.svg"),
-            tr("General"),
-            m_generalConfigTab);
+            tr("General"));
 
     // visuals
-    m_visuals = new VisualsEditor();
-    addPage(m_visuals,
+    addPage([] { return new VisualsEditor(); },
+            [](QWidget* page) {
+                static_cast<VisualsEditor*>(page)->updateComponents();
+            },
             QIcon(modifier + "graphics.svg"),
-            tr("Interface"),
-            m_visualsTab);
+            tr("Interface"));
 
     // filename
-    m_filenameEditor = new FileNameEditor();
-    addPage(m_filenameEditor,
+    addPage([] { return new FileNameEditor(); },
+            [](QWidget* page) {
+                static_cast<FileNameEditor*>(page)->updateComponents();
+            },
             QIcon(modifier + "name_edition.svg"),
-            tr("Filename Editor"),
-            m_filenameEditorTab);
+            tr("Filename Editor"));
 
     // shortcuts
-    m_shortcuts = new ShortcutsWidget();
-    addPage(m_shortcuts,
+    addPage([] { return new ShortcutsWidget(); },
+            {},
             QIcon(modifier + "shortcut.svg"),
-            tr("Shortcuts"),
-            m_shortcutsTab);
+            tr("Shortcuts"));
 
     connect(m_navList,
             &QListWidget::currentRowChanged,
-            m_stack,
-            [this](int row) { m_stack->setCurrentIndex(row); });
+            this,
+            [this](int row) {
+                ensurePageBuilt(row);
+                m_stack->setCurrentIndex(row);
+            });
     m_navList->setCurrentRow(0);
-
-    // connect update sigslots
-    connect(this,
-            &ConfigWindow::updateChildren,
-            m_filenameEditor,
-            &FileNameEditor::updateComponents);
-    connect(this,
-            &ConfigWindow::updateChildren,
-            m_visuals,
-            &VisualsEditor::updateComponents);
-    connect(this,
-            &ConfigWindow::updateChildren,
-            m_generalConfig,
-            &GeneralConf::updateComponents);
-    if (m_modulesPage != nullptr) {
-        connect(this,
-                &ConfigWindow::updateChildren,
-                m_modulesPage,
-                &ModulesPage::updateComponents);
-    }
 }
 
-void ConfigWindow::addPage(QWidget* widget,
+void ConfigWindow::addPage(std::function<QWidget*()> build,
+                           std::function<void(QWidget*)> update,
                            const QIcon& icon,
-                           const QString& title,
-                           QWidget*& tabOut)
+                           const QString& title)
 {
-    tabOut = new QWidget();
-    tabOut->setStyleSheet(
+    auto* tab = new QWidget();
+    tab->setStyleSheet(
       QStringLiteral("background: %1;")
         .arg(settingstheme::token(QStringLiteral("pageBg"))));
-    auto* tabLayout = new QVBoxLayout(tabOut);
-    auto* scroll = new QScrollArea(tabOut);
+    auto* tabLayout = new QVBoxLayout(tab);
+    auto* scroll = new QScrollArea(tab);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidget(widget);
     // The viewport autofills from the palette; align it with the themed
     // page background so no light frame shows around the content.
     QPalette vp = scroll->viewport()->palette();
@@ -177,9 +163,30 @@ void ConfigWindow::addPage(QWidget* widget,
     // The row box is applied in syncNavRows(): QListWidgetItem::sizeHint()
     // is not usable this early, and an invalid hint makes the nav overlap.
     new QListWidgetItem(icon, title, m_navList);
-    m_stack->addWidget(tabOut);
+    m_stack->addWidget(tab);
 
-    initErrorIndicator(tabOut, widget);
+    m_pages.append(
+      { tab, scroll, nullptr, std::move(build), std::move(update) });
+}
+
+void ConfigWindow::ensurePageBuilt(int row)
+{
+    if (row < 0 || row >= m_pages.size()) {
+        return;
+    }
+    Page& page = m_pages[row];
+    if (page.content != nullptr) {
+        return;
+    }
+    page.content = page.build();
+    page.scroll->setWidget(page.content);
+    initErrorIndicator(page.tab, page.content);
+    if (page.update) {
+        connect(this, &ConfigWindow::updateChildren, page.content, [this, row] {
+            const Page& built = m_pages[row];
+            built.update(built.content);
+        });
+    }
 }
 
 void ConfigWindow::showEvent(QShowEvent* event)

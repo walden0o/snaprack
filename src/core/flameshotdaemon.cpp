@@ -152,9 +152,15 @@ FlameshotDaemon::FlameshotDaemon()
             });
 
 #if !defined(DISABLE_UPDATE_CHECKER)
-    if (ConfigHandler().checkForUpdates()) {
-        getLatestAvailableVersion();
-    }
+    // Do not build the network stack (QNetworkAccessManager plus the TLS
+    // libraries behind it) at startup: this process may spend its whole life
+    // as a tray icon and clipboard monitor. The first automatic check runs a
+    // bit later, when the daemon is already warm.
+    QTimer::singleShot(1000 * 60, this, [this] {
+        if (ConfigHandler().checkForUpdates()) {
+            getLatestAvailableVersion();
+        }
+    });
 #endif
 }
 
@@ -759,6 +765,13 @@ void FlameshotDaemon::enableTrayIcon(bool enable)
 #if !defined(DISABLE_UPDATE_CHECKER)
 void FlameshotDaemon::handleReplyCheckUpdates(QNetworkReply* reply)
 {
+    // Only this one request used the network stack; free it again (a fresh
+    // manager is built for the next scheduled check).
+    reply->deleteLater();
+    if (m_networkCheckUpdates) {
+        m_networkCheckUpdates->deleteLater();
+        m_networkCheckUpdates = nullptr;
+    }
     if (!ConfigHandler().checkForUpdates() &&
         !m_showManualCheckAppUpdateStatus) {
         return;

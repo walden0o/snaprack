@@ -272,7 +272,7 @@ RackWindow::RackWindow(RackContentModel& model,
           if (const auto selected =
                 entry(item->data(Qt::UserRole).toString())) {
               emit copyRequested(*selected);
-              m_hint->setText(selected->image.isNull()
+              m_hint->setText(!selected->isImage()
                                 ? tr("Text copied to clipboard")
                                 : tr("Copied to clipboard"));
           }
@@ -767,15 +767,18 @@ void RackWindow::refresh()
         item->setData(Qt::UserRole, value.id);
         const QString time =
           value.createdUtc.toLocalTime().toString(QStringLiteral("HH:mm:ss"));
-        if (value.image.isNull()) {
+        if (!value.isImage()) {
             const QString line = value.text.simplified();
             item->setText(QStringLiteral("%1  %2").arg(time, line.left(120)));
             item->setToolTip(value.text.left(1000));
         } else {
+            const QSize size = value.imageSize.isValid()
+                                 ? value.imageSize
+                                 : value.preview.size();
             item->setText(clipboard ? QStringLiteral("%1  %2 × %3")
                                         .arg(time)
-                                        .arg(value.image.width())
-                                        .arg(value.image.height())
+                                        .arg(size.width())
+                                        .arg(size.height())
                                     : time);
             item->setToolTip(tr("Click to copy image; drag to share"));
             item->setIcon(thumbnail(value));
@@ -810,16 +813,16 @@ void RackWindow::refresh()
 
 QIcon RackWindow::thumbnail(const RackEntry& entry)
 {
-    // An entry's image never changes once it has an id, and downscaling a
-    // full-resolution capture is by far the most expensive step of a
-    // refresh, which every keystroke in the search box triggers: scale each
-    // entry once and keep the result until the entry is gone.
+    // Entries carry an already downscaled preview, so a refresh is cheap;
+    // the icons are still cached per id until the entry is gone, because the
+    // list asks for them on every keystroke in the search box.
     const auto cached = m_thumbnails.constFind(entry.id);
     if (cached != m_thumbnails.constEnd()) {
         return *cached;
     }
-    const QIcon icon = QPixmap::fromImage(entry.image.scaled(
-      288, 200, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    // The preview is already a QPixmap, so the icon shares its pixel data
+    // instead of keeping a second full copy of every thumbnail.
+    const QIcon icon(entry.preview);
     m_thumbnails.insert(entry.id, icon);
     return icon;
 }
@@ -858,6 +861,11 @@ void RackWindow::purgeExportedFiles()
 
 QString RackWindow::exportEntry(const RackEntry& value)
 {
+    return exportImage(value, value.loadFullImage());
+}
+
+QString RackWindow::exportImage(const RackEntry& value, const QImage& image)
+{
     const QDir directory = exportDirectory();
     if (!QDir().mkpath(directory.path())) {
         m_hint->setText(tr("Could not prepare the image file"));
@@ -865,7 +873,7 @@ QString RackWindow::exportEntry(const RackEntry& value)
     }
     const QString path =
       directory.filePath(QStringLiteral("SnapRack-%1.png").arg(value.id));
-    if (!value.image.save(path, "PNG")) {
+    if (image.isNull() || !image.save(path, "PNG")) {
         m_hint->setText(tr("Could not prepare the image file"));
         return {};
     }
@@ -880,7 +888,7 @@ void RackWindow::dragEntry(const QString& id)
     }
     ++m_interactionDepth;
     m_closeTimer.stop();
-    if (selected->image.isNull()) {
+    if (!selected->isImage()) {
         QDrag drag(m_list);
         auto* mime = new QMimeData;
         mime->setText(selected->text);
@@ -889,14 +897,16 @@ void RackWindow::dragEntry(const QString& id)
         finishInteraction();
         return;
     }
-    const QString path = exportEntry(*selected);
+    // Decode the original once for both the exported file and the drag data.
+    const QImage image = selected->loadFullImage();
+    const QString path = exportImage(*selected, image);
     if (!path.isEmpty()) {
         QDrag drag(m_list);
         auto* mime = new QMimeData;
         mime->setUrls({ QUrl::fromLocalFile(path) });
-        mime->setImageData(selected->image);
+        mime->setImageData(image);
         drag.setMimeData(mime);
-        drag.setPixmap(QPixmap::fromImage(selected->image.scaled(
+        drag.setPixmap(QPixmap::fromImage(image.scaled(
           144, 100, Qt::KeepAspectRatio, Qt::SmoothTransformation)));
         drag.exec(Qt::CopyAction, Qt::CopyAction);
     }
@@ -924,7 +934,7 @@ void RackWindow::contextMenu(const QPoint& point)
     ++m_interactionDepth;
     m_closeTimer.stop();
     QMenu menu(this);
-    const bool image = !selected->image.isNull();
+    const bool image = selected->isImage();
     auto& model = currentModel();
     menu.addAction(image ? tr("Copy image") : tr("Copy text"),
                    this,
