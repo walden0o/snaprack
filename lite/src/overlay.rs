@@ -772,7 +772,10 @@ fn font() -> Option<&'static fontdue::Font> {
         ];
         for path in candidates {
             if let Ok(data) = std::fs::read(path) {
-                if let Ok(f) = fontdue::Font::from_bytes(data, fontdue::FontSettings::default()) {
+                if let Ok(f) = fontdue::Font::from_bytes(
+                    data,
+                    fontdue::FontSettings { load_substitutions: false, ..Default::default() },
+                ) {
                     return Some(f);
                 }
             }
@@ -782,7 +785,7 @@ fn font() -> Option<&'static fontdue::Font> {
     .as_ref()
 }
 
-fn text_bbox(x: i32, y: i32, text: &str, size: f32) -> (i32, i32, i32, i32) {
+pub(crate) fn text_bbox(x: i32, y: i32, text: &str, size: f32) -> (i32, i32, i32, i32) {
     let wpx = match font() {
         Some(f) => {
             let mut w = 0.0f32;
@@ -794,7 +797,7 @@ fn text_bbox(x: i32, y: i32, text: &str, size: f32) -> (i32, i32, i32, i32) {
     (x, y, wpx.ceil() as i32 + 2, (size * 1.4).ceil() as i32)
 }
 
-fn draw_text(buf: &mut [u8], w: usize, h: usize, x: i32, y: i32, text: &str, size: f32, color: [u8; 4]) -> i32 {
+pub(crate) fn draw_text(buf: &mut [u8], w: usize, h: usize, x: i32, y: i32, text: &str, size: f32, color: [u8; 4]) -> i32 {
     let Some(f) = font() else { return 0; };
     let baseline = y + (size as i32);
     let mut pen = x as f32;

@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use x11rb::connection::Connection;
 use x11rb::protocol::xfixes::{ConnectionExt as XfixesConnectionExt, SelectionEventMask};
+use x11rb::protocol::xinput::{ConnectionExt as XinputConnectionExt, EventMask as XiEventMask, XIEventMask};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt, CreateWindowAux, EventMask,
     WindowClass,
@@ -77,6 +78,33 @@ pub fn run_daemon() -> Result<(), String> {
         }
     }
 
+    let rack_enabled = cfg.bool_value("General", "rackEnabled", true);
+    let rack_mode = cfg
+        .value("General", "rackDisplayMode")
+        .unwrap_or("hover")
+        .to_string();
+    let mut rack = if rack_enabled {
+        Some(crate::rack::new(&conn, &screen)?)
+    } else {
+        None
+    };
+    let mut pending_expand: Option<Instant> = None;
+    let mut pending_hide: Option<Instant> = None;
+    if rack.is_some() {
+        if let Ok(Ok(_)) = conn.xinput_xi_query_version(2, 2).map(|c| c.reply()) {
+            let mask = vec![XIEventMask::RAW_MOTION];
+            if let Ok(c) = conn.xinput_xi_select_events(
+                screen.root,
+                &[XiEventMask { deviceid: 1, mask }],
+            ) {
+                let _ = c.check();
+            }
+        }
+        if rack_mode == "always" {
+            crate::rack::show(&conn, rack.as_mut().unwrap());
+        }
+    }
+
     eprintln!("snaprack-lite daemon: watching CLIPBOARD");
     let prop = intern(&conn, b"_SNAPRACK_CLIP")?;
     let targets_atom = intern(&conn, b"TARGETS")?;
@@ -88,8 +116,98 @@ pub fn run_daemon() -> Result<(), String> {
     let mut last_hotkey: Option<Instant> = None;
 
     loop {
-        let ev = conn.wait_for_event().map_err(|e| format!("event: {e}"))?;
+        let ev = if let Some(t) = pending_expand {
+            if Instant::now() >= t {
+                if let Some(r) = rack.as_mut() {
+                    crate::rack::show(&conn, r);
+                }
+                pending_expand = None;
+                continue;
+            }
+            match conn.poll_for_event().map_err(|e| format!("event: {e}"))? {
+                Some(e) => e,
+                None => {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+            }
+        } else if let Some(t) = pending_hide {
+            if Instant::now() >= t {
+                if let Some(r) = rack.as_mut() {
+                    crate::rack::hide(&conn, r);
+                }
+                pending_hide = None;
+                continue;
+            }
+            match conn.poll_for_event().map_err(|e| format!("event: {e}"))? {
+                Some(e) => e,
+                None => {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+            }
+        } else {
+            conn.wait_for_event().map_err(|e| format!("event: {e}"))?
+        };
         match ev {
+            Event::XinputRawMotion(_) => {
+                if let Some(r) = rack.as_ref() {
+                    if let Ok(reply) = conn
+                        .query_pointer(screen.root)
+                        .map_err(|e| format!("query_pointer: {e}"))?
+                        .reply()
+                    {
+                        let px = reply.root_x as i32;
+                        let py = reply.root_y as i32;
+                        let in_band = py <= 8
+                            && px >= r.x as i32 - 20
+                            && px <= r.x as i32 + r.w as i32 + 20;
+                        let in_win = r.expanded
+                            && px >= r.x as i32
+                            && px < r.x as i32 + r.w as i32
+                            && py < r.h as i32;
+                        if !r.expanded {
+                            if in_band {
+                                if pending_expand.is_none() {
+                                    pending_expand = Some(
+                                        Instant::now() + Duration::from_millis(crate::rack::DWELL_MS),
+                                    );
+                                }
+                            } else {
+                                pending_expand = None;
+                            }
+                        } else if in_win || in_band {
+                            pending_hide = None;
+                        } else if pending_hide.is_none() {
+                            pending_hide = Some(
+                                Instant::now() + Duration::from_millis(crate::rack::HIDE_DELAY_MS),
+                            );
+                        }
+                    }
+                }
+            }
+            Event::Expose(e) => {
+                if let Some(r) = rack.as_mut() {
+                    if e.window == r.win {
+                        crate::rack::draw(&conn, r);
+                    }
+                }
+            }
+            Event::ButtonPress(e) => {
+                if let Some(r) = rack.as_ref() {
+                    if r.expanded && e.event == r.win {
+                        let idx = ((e.event_x.max(0) as usize).saturating_sub(12)) / 156;
+                        let files = crate::rack::screenshot_files();
+                        if let Some(p) = files.get(idx) {
+                            let _ = std::process::Command::new("xclip")
+                                .args(["-selection", "clipboard", "-t", "image/png", "-i"])
+                                .arg(p)
+                                .spawn();
+                            eprintln!("rack: copy {}", p.display());
+                        }
+                    }
+                }
+            }
             Event::XfixesSelectionNotify(e) if e.selection == clipboard => {
                 // Ask what targets the new owner offers, then pick one.
                 conn.convert_selection(win, clipboard, targets_atom, prop, x11rb::CURRENT_TIME)

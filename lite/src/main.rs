@@ -17,6 +17,7 @@ mod config;
 mod daemon;
 mod hotkey;
 mod overlay;
+mod rack;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -352,5 +353,6 @@ fn capture_gui(args: &[String]) -> Result<Option<String>, String> {
         .map(String::from)
         .unwrap_or_else(|| default_path("gui"));
     save_png(&path, sel.w, sel.h, &rgba)?;
+    let _ = crate::rack::store_screenshot(sel.w, sel.h, &rgba);
     Ok(Some(path))
 }

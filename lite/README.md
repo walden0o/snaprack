@@ -48,3 +48,13 @@ image/png entries under `<data>/snaprack/snaprack/rack/clipboard/`
 build. If `[Shortcuts] TAKE_SCREENSHOT` is set, `daemon` parses it
 (`Ctrl+Shift+X` etc.), `XGrabKey`s it on the root window (with CapsLock/NumLock
 variants) and spawns `snaprack-lite gui` on press.
+
+## M3-d: rack window (top-edge hover)
+
+`daemon` also owns the rack: a 660x260 override-redirect window at the top
+centre. XInput2 raw-motion events (no polling) feed a hot-zone test; after a
+400 ms dwell the rack unfolds, leaving starts a 200 ms hide timer. It lists
+`rack/screenshots/*.png` as thumbnails and clicking a card puts the PNG on the
+CLIPBOARD (xclip). Text uses the X11 core "fixed" font so the daemon never
+loads a font rasteriser. `gui` now also appends every capture to
+`rack/screenshots/`. Measured with the rack shown: RSS 3.8 MB / PSS 1.8 MB.
