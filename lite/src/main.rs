@@ -13,7 +13,9 @@ use x11rb::protocol::randr::ConnectionExt as RandrConnectionExt;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, ImageFormat, Screen};
 use x11rb::rust_connection::RustConnection;
 
+mod config;
 mod daemon;
+mod hotkey;
 mod overlay;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");

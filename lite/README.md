@@ -41,3 +41,10 @@ system font (DejaVu Sans / Noto).
 selection-notify events (event-driven, no polling) and stores text and
 image/png entries under `<data>/snaprack/snaprack/rack/clipboard/`
 (`<id>.txt` / `<id>.png`). Measured: RSS 2.8 MB, PSS 0.87 MB idle.
+
+## M3-e: global hotkey + config reader
+
+`lite/src/config.rs` reads the same `snaprack.ini` (XDG_CONFIG_HOME) as the Qt
+build. If `[Shortcuts] TAKE_SCREENSHOT` is set, `daemon` parses it
+(`Ctrl+Shift+X` etc.), `XGrabKey`s it on the root window (with CapsLock/NumLock
+variants) and spawns `snaprack-lite gui` on press.

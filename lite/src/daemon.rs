@@ -6,12 +6,14 @@
 
 use std::env;
 use std::fs;
+use std::time::{Duration, Instant};
 use std::path::PathBuf;
 
 use x11rb::connection::Connection;
 use x11rb::protocol::xfixes::{ConnectionExt as XfixesConnectionExt, SelectionEventMask};
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ConnectionExt, CreateWindowAux, EventMask, WindowClass,
+    Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt, CreateWindowAux, EventMask,
+    WindowClass,
 };
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
@@ -59,6 +61,22 @@ pub fn run_daemon() -> Result<(), String> {
     .map_err(|e| format!("xfixes select check: {e}"))?;
     conn.flush().map_err(|e| format!("flush: {e}"))?;
 
+    // Optional global hotkey from the same snaprack.ini the Qt build reads.
+    let cfg = crate::config::Config::load();
+    if let Some(spec) = cfg.value("Shortcuts", "TAKE_SCREENSHOT") {
+        if let Some(hk) = crate::hotkey::parse(&conn, spec) {
+            if crate::hotkey::grab(&conn, screen.root, &hk) {
+                conn.change_window_attributes(
+                    screen.root,
+                    &ChangeWindowAttributesAux::new().event_mask(EventMask::KEY_PRESS),
+                )
+                .ok();
+                conn.flush().ok();
+                eprintln!("hotkey: grabbed {spec}");
+            }
+        }
+    }
+
     eprintln!("snaprack-lite daemon: watching CLIPBOARD");
     let prop = intern(&conn, b"_SNAPRACK_CLIP")?;
     let targets_atom = intern(&conn, b"TARGETS")?;
@@ -67,6 +85,7 @@ pub fn run_daemon() -> Result<(), String> {
     let string_atom = AtomEnum::STRING.into();
     let mut pending = Pending::Idle;
     let mut seq: u64 = 0;
+    let mut last_hotkey: Option<Instant> = None;
 
     loop {
         let ev = conn.wait_for_event().map_err(|e| format!("event: {e}"))?;
@@ -77,6 +96,22 @@ pub fn run_daemon() -> Result<(), String> {
                     .map_err(|e| format!("convert_selection: {e}"))?;
                 conn.flush().ok();
                 pending = Pending::Targets;
+            }
+            Event::KeyPress(_) => {
+                // A grab can surface more than one event for one press; only
+                // one launch per press.
+                let now = Instant::now();
+                if last_hotkey
+                    .map(|t| now.duration_since(t) < Duration::from_millis(600))
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
+                last_hotkey = Some(now);
+                eprintln!("hotkey: launching gui");
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe).arg("gui").spawn();
+                }
             }
             Event::SelectionNotify(e) => {
                 if e.property == x11rb::NONE {
