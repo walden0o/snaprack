@@ -12,10 +12,7 @@ use std::path::PathBuf;
 use x11rb::connection::Connection;
 use x11rb::protocol::xfixes::{ConnectionExt as XfixesConnectionExt, SelectionEventMask};
 use x11rb::protocol::xinput::{ConnectionExt as XinputConnectionExt, EventMask as XiEventMask, XIEventMask};
-use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt, CreateWindowAux, EventMask,
-    WindowClass,
-};
+use x11rb::protocol::xproto::{Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt, EventMask};
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 
@@ -31,21 +28,8 @@ pub fn run_daemon() -> Result<(), String> {
         x11rb::connect(None).map_err(|e| format!("cannot connect to the X server: {e}"))?;
     let screen = conn.setup().roots[screen_num].clone();
 
-    let win = conn.generate_id().map_err(|e| format!("id: {e}"))?;
-    conn.create_window(
-        screen.root_depth,
-        win,
-        screen.root,
-        0,
-        0,
-        1,
-        1,
-        0,
-        WindowClass::INPUT_OUTPUT,
-        screen.root_visual,
-        &CreateWindowAux::new().event_mask(EventMask::NO_EVENT),
-    )
-    .map_err(|e| format!("create_window: {e}"))?;
+    let sw = crate::platform::x11::create_window(&conn, &screen, 0, 0, 1, 1, 0, EventMask::NO_EVENT)?;
+    let win = sw.win;
 
     let clipboard = intern(&conn, b"CLIPBOARD")?;
     conn.xfixes_query_version(5, 0)

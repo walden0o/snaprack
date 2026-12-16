@@ -61,7 +61,6 @@ pub fn run() -> Result<(), String> {
                 let y0 = TOP as i32;
                 let idx = ((bp.event_y as i32 - y0) / ROW_H as i32).max(0) as usize;
                 if idx < ENTRIES.len() {
-                    selected = idx;
                     run_entry(&conn, win, &ENTRIES[idx]);
                     break;
                 }
@@ -114,7 +113,6 @@ fn run_entry(conn: &RustConnection, win: u32, e: &Entry) {
 
 fn draw(conn: &RustConnection, win: u32, gc: u32, depth: u8, frame: &mut [u8], selected: usize) {
     let w = W as usize;
-    let h = H as usize;
     for px in frame.chunks_exact_mut(4) {
         px[0] = 0x18;
         px[1] = 0x18;

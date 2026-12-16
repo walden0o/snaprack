@@ -8,10 +8,7 @@
 use std::sync::OnceLock;
 
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{
-    ChangeGCAux, ConnectionExt, CreateWindowAux, EventMask, GrabMode, ImageFormat, Screen,
-    WindowClass,
-};
+use x11rb::protocol::xproto::{ChangeGCAux, ConnectionExt, EventMask, GrabMode, ImageFormat, Screen};
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 
@@ -31,34 +28,15 @@ pub fn select_region(
     height: u16,
     initial: Option<Selection>,
 ) -> Result<Option<Selection>, String> {
-    let win = conn.generate_id().map_err(|e| format!("id: {e}"))?;
-    let gc = conn.generate_id().map_err(|e| format!("id: {e}"))?;
-
     let event_mask = EventMask::EXPOSURE
         | EventMask::BUTTON_PRESS
         | EventMask::BUTTON_RELEASE
         | EventMask::POINTER_MOTION
         | EventMask::KEY_PRESS;
 
-    conn.create_window(
-        screen.root_depth,
-        win,
-        screen.root,
-        0,
-        0,
-        width,
-        height,
-        0,
-        WindowClass::INPUT_OUTPUT,
-        screen.root_visual,
-        &CreateWindowAux::new()
-            .background_pixel(0)
-            .override_redirect(1)
-            .event_mask(event_mask),
-    )
-    .map_err(|e| format!("create_window: {e}"))?;
-    conn.create_gc(gc, win, &Default::default())
-        .map_err(|e| format!("create_gc: {e}"))?;
+    let sw = crate::platform::x11::create_window(conn, screen, 0, 0, width, height, 0, event_mask)?;
+    let win = sw.win;
+    let gc = sw.gc;
     conn.map_window(win).map_err(|e| format!("map: {e}"))?;
 
     conn.grab_pointer(
@@ -300,38 +278,17 @@ pub fn annotate(
     height: u16,
     sel: Selection,
 ) -> Result<Option<Vec<u8>>, String> {
-    let win = conn.generate_id().map_err(|e| format!("id: {e}"))?;
-    let gc = conn.generate_id().map_err(|e| format!("id: {e}"))?;
     let event_mask = EventMask::EXPOSURE
         | EventMask::BUTTON_PRESS
         | EventMask::BUTTON_RELEASE
         | EventMask::POINTER_MOTION
         | EventMask::KEY_PRESS;
-    conn.create_window(
-        screen.root_depth,
-        win,
-        screen.root,
-        0,
-        0,
-        width,
-        height,
-        0,
-        WindowClass::INPUT_OUTPUT,
-        screen.root_visual,
-        &CreateWindowAux::new()
-            .background_pixel(0)
-            .override_redirect(1)
-            .event_mask(event_mask),
-    )
-    .map_err(|e| format!("create_window: {e}"))?;
-    conn.create_gc(gc, win, &Default::default())
-        .map_err(|e| format!("create_gc: {e}"))?;
+    let sw = crate::platform::x11::create_window(conn, screen, 0, 0, width, height, 0, event_mask)?;
+    let win = sw.win;
+    let gc = sw.gc;
     // Core "fixed" font for the hint strip: the server renders it, so no
     // font rasteriser is loaded until the text tool is actually used.
-    let font = conn.generate_id().map_err(|e| format!("id: {e}"))?;
-    conn.open_font(font, b"fixed")
-        .map_err(|e| format!("open_font: {e}"))?;
-    conn.change_gc(gc, &ChangeGCAux::new().font(font)).ok();
+    let _font = crate::platform::x11::open_core_font(conn, gc)?;
     conn.map_window(win).map_err(|e| format!("map: {e}"))?;
     conn.grab_pointer(
         false,
