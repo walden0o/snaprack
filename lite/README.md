@@ -63,5 +63,6 @@ loads a font rasteriser. `gui` now also appends every capture to
 
 `daemon` registers `org.kde.StatusNotifierItem-<pid>-1` on the session bus and
 registers with `org.kde.StatusNotifierWatcher`. Left click (Activate) and
-ContextMenu launch `snaprack-lite gui`. Measured: daemon RSS 4.1 MB, idle CPU
+ContextMenu launch `snaprack-lite gui`. A minimal `com.canonical.dbusmenu`
+object at `/MenuBar` offers Capture and Quit. Measured: daemon RSS 4.1 MB, idle CPU
 0 ticks over 10 s.

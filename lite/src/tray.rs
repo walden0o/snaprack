@@ -4,12 +4,13 @@
 // StatusNotifierWatcher about it. The thread keeps the blocking zbus
 // connection alive for the daemon's lifetime.
 
+use std::collections::HashMap;
 use std::thread;
 use std::time::Duration;
 
 use zbus::blocking::{Connection, Proxy};
 use zbus::dbus_interface;
-use zbus::zvariant::ObjectPath;
+use zbus::zvariant::{ObjectPath, Value};
 
 pub fn spawn() {
     thread::spawn(|| {
@@ -26,6 +27,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     conn.request_name(service.as_str())?;
     conn.object_server()
         .at("/StatusNotifierItem", TrayItem)?;
+    conn.object_server().at("/MenuBar", MenuBar)?;
     eprintln!("tray: registered {service}");
 
     let watcher = Proxy::new(
@@ -93,7 +95,7 @@ impl TrayItem {
 
     #[dbus_interface(property)]
     fn item_is_menu(&self) -> bool {
-        false
+        true
     }
 
     #[dbus_interface(property)]
@@ -112,4 +114,74 @@ impl TrayItem {
     }
 
     fn scroll(&self, _delta: i32, _orientation: &str) {}
+}
+
+fn menu_item(id: i32, label: &str) -> Value<'static> {
+    let mut props: HashMap<String, Value<'static>> = HashMap::new();
+    props.insert("label".into(), Value::from(label.to_owned()));
+    props.insert("enabled".into(), Value::from(true));
+    props.insert("visible".into(), Value::from(true));
+    Value::new((id, props, Vec::<Value<'static>>::new()))
+}
+
+struct MenuBar;
+
+#[dbus_interface(name = "com.canonical.dbusmenu")]
+impl MenuBar {
+    #[dbus_interface(property)]
+    fn version(&self) -> u32 {
+        3
+    }
+
+    #[dbus_interface(property)]
+    fn status(&self) -> &str {
+        "normal"
+    }
+
+    #[dbus_interface(property)]
+    fn text_direction(&self) -> &str {
+        "ltr"
+    }
+
+    fn get_layout(
+        &self,
+        parent_id: i32,
+        _recursion_depth: i32,
+        _property_names: Vec<&str>,
+    ) -> (u32, (i32, HashMap<String, Value<'static>>, Vec<Value<'static>>)) {
+        let mut root_props: HashMap<String, Value<'static>> = HashMap::new();
+        root_props.insert("children-display".into(), Value::from("submenu"));
+        let children = if parent_id == 0 {
+            vec![menu_item(1, "Capture"), menu_item(2, "Quit")]
+        } else {
+            Vec::new()
+        };
+        (1u32, (parent_id, root_props, children))
+    }
+
+    fn get_group_properties(
+        &self,
+        _ids: Vec<i32>,
+        _property_names: Vec<&str>,
+    ) -> Vec<(i32, HashMap<String, Value<'static>>)> {
+        Vec::new()
+    }
+
+    fn event(&self, id: i32, event_id: &str, _data: Value<'_>, _timestamp: u32) {
+        if event_id == "clicked" {
+            match id {
+                1 => spawn_gui(),
+                2 => std::process::exit(0),
+                _ => {}
+            }
+        }
+    }
+
+    fn about_to_show(&self, _id: i32) -> bool {
+        false
+    }
+
+    fn about_to_show_group(&self, _ids: Vec<i32>) -> (Vec<i32>, Vec<i32>) {
+        (Vec::new(), Vec::new())
+    }
 }
