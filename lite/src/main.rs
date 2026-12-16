@@ -192,14 +192,77 @@ fn list_screens() -> Result<(), String> {
     Ok(())
 }
 
-fn arg_value<'a>(args: &'a [String], names: &[&str]) -> Option<&'a str> {
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if names.iter().any(|n| a == n) {
-            return it.next().map(String::as_str);
-        }
+struct Opts {
+    path: Option<String>,
+    clipboard: bool,
+    delay_ms: u64,
+    number: Option<usize>,
+    region: Option<String>,
+}
+
+fn take_val(args: &[String], i: &mut usize, inline: Option<String>, key: &str) -> Result<String, String> {
+    if let Some(v) = inline {
+        return Ok(v);
     }
-    None
+    *i += 1;
+    args.get(*i)
+        .cloned()
+        .ok_or_else(|| format!("missing value for {key}"))
+}
+
+fn parse_opts(args: &[String]) -> Result<Opts, String> {
+    let mut o = Opts { path: None, clipboard: false, delay_ms: 0, number: None, region: None };
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        let (key, inline) = match a.split_once('=') {
+            Some((k, v)) => (k, Some(v.to_string())),
+            None => (a.as_str(), None),
+        };
+        match key {
+            "-p" | "--path" => o.path = Some(take_val(args, &mut i, inline, key)?),
+            "-c" | "--clipboard" => o.clipboard = true,
+            "-d" | "--delay" => {
+                let v = take_val(args, &mut i, inline, key)?;
+                o.delay_ms = v.parse().map_err(|_| format!("bad delay: {v}"))?;
+            }
+            "-n" | "--number" | "--screen" => {
+                let v = take_val(args, &mut i, inline, key)?;
+                o.number = Some(v.parse().map_err(|_| format!("bad number: {v}"))?);
+            }
+            "-r" | "--region" => o.region = Some(take_val(args, &mut i, inline, key)?),
+            _ => return Err(format!("unknown option: {a}")),
+        }
+        i += 1;
+    }
+    Ok(o)
+}
+
+fn sleep_delay(ms: u64) {
+    if ms > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+
+fn resolve_path(p: Option<&str>, hint: &str) -> String {
+    match p {
+        Some(p) => {
+            let path = std::path::Path::new(p);
+            if path.is_dir() || p.ends_with('/') {
+                path.join(default_path(hint)).to_string_lossy().into_owned()
+            } else {
+                p.to_string()
+            }
+        }
+        None => default_path(hint),
+    }
+}
+
+fn copy_file_to_clipboard(path: &str) {
+    let _ = std::process::Command::new("xclip")
+        .args(["-selection", "clipboard", "-t", "image/png", "-i"])
+        .arg(path)
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
 }
 
 fn default_path(name_hint: &str) -> String {
@@ -261,28 +324,32 @@ fn grab(conn: &RustConnection, x: i16, y: i16, width: u16, height: u16) -> Resul
 }
 
 fn capture_full(args: &[String]) -> Result<String, String> {
+    let o = parse_opts(args)?;
+    sleep_delay(o.delay_ms);
     let (conn, screen, _) = connect_with_monitors()?;
-    let path = arg_value(args, &["--path", "-p"])
-        .map(String::from)
-        .unwrap_or_else(|| default_path("full"));
+    let path = resolve_path(o.path.as_deref(), "full");
     let rgba = grab(&conn, 0, 0, screen.width_in_pixels, screen.height_in_pixels)?;
     save_png(&path, screen.width_in_pixels, screen.height_in_pixels, &rgba)?;
+    if o.clipboard {
+        copy_file_to_clipboard(&path);
+    }
     Ok(path)
 }
 
 fn capture_screen(args: &[String]) -> Result<String, String> {
+    let o = parse_opts(args)?;
+    sleep_delay(o.delay_ms);
     let (conn, _, ms) = connect_with_monitors()?;
-    let index: usize = arg_value(args, &["--screen"])
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+    let index: usize = o.number.unwrap_or(0);
     let m = ms
         .get(index)
         .ok_or_else(|| format!("no such screen: {index}"))?;
-    let path = arg_value(args, &["--path", "-p"])
-        .map(String::from)
-        .unwrap_or_else(|| default_path("screen"));
+    let path = resolve_path(o.path.as_deref(), "screen");
     let rgba = grab(&conn, m.x, m.y, m.width, m.height)?;
     save_png(&path, m.width, m.height, &rgba)?;
+    if o.clipboard {
+        copy_file_to_clipboard(&path);
+    }
     Ok(path)
 }
 
@@ -313,14 +380,17 @@ fn parse_region(s: &str) -> Result<(i16, i16, u16, u16), String> {
 }
 
 fn capture_region_cmd(args: &[String]) -> Result<String, String> {
-    let spec = arg_value(args, &["--region", "-r"]).ok_or_else(|| "missing --region".to_string())?;
+    let o = parse_opts(args)?;
+    let spec = o.region.as_deref().ok_or_else(|| "missing --region".to_string())?;
     let (x, y, w, h) = parse_region(spec)?;
+    sleep_delay(o.delay_ms);
     let (conn, _, _) = connect_with_monitors()?;
-    let path = arg_value(args, &["--path", "-p"])
-        .map(String::from)
-        .unwrap_or_else(|| default_path("region"));
+    let path = resolve_path(o.path.as_deref(), "region");
     let rgba = grab(&conn, x, y, w, h)?;
     save_png(&path, w, h, &rgba)?;
+    if o.clipboard {
+        copy_file_to_clipboard(&path);
+    }
     Ok(path)
 }
 
@@ -346,20 +416,30 @@ mod tests {
 }
 
 fn capture_gui(args: &[String]) -> Result<Option<String>, String> {
+    let o = parse_opts(args)?;
+    sleep_delay(o.delay_ms);
     let (conn, screen, _ms) = connect_with_monitors()?;
     let width = screen.width_in_pixels;
     let height = screen.height_in_pixels;
     let orig = grab(&conn, 0, 0, width, height)?;
-    let Some(sel) = overlay::select_region(&conn, &screen, &orig, width, height)? else {
+    let initial = match o.region.as_deref() {
+        Some(spec) => {
+            let (x, y, w, h) = parse_region(spec)?;
+            Some(overlay::Selection { x, y, w, h })
+        }
+        None => None,
+    };
+    let Some(sel) = overlay::select_region(&conn, &screen, &orig, width, height, initial)? else {
         return Ok(None);
     };
     let Some(rgba) = overlay::annotate(&conn, &screen, orig, width, height, sel)? else {
         return Ok(None);
     };
-    let path = arg_value(args, &["--path", "-p"])
-        .map(String::from)
-        .unwrap_or_else(|| default_path("gui"));
+    let path = resolve_path(o.path.as_deref(), "gui");
     save_png(&path, sel.w, sel.h, &rgba)?;
     let _ = crate::rack::store_screenshot(sel.w, sel.h, &rgba);
+    if o.clipboard {
+        copy_file_to_clipboard(&path);
+    }
     Ok(Some(path))
 }

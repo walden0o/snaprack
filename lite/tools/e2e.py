@@ -199,6 +199,22 @@ def test_cli(env, tmp):
     r = env.run(["region", "--region", "100,100,300,200", "--path", out2], capture_output=True)
     check("CLI region captures", r.returncode == 0 and png_size(out2) == (300, 200), str(png_size(out2)))
 
+    out3 = os.path.join(tmp, "full-clip.png")
+    r = env.run(["full", "-p", out3, "-c"])
+    time.sleep(0.3)
+    cp = subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-o"],
+                        env=env.env, capture_output=True, timeout=5)
+    check("CLI -c copies to clipboard", cp.stdout[:8] == b"\x89PNG\r\n\x1a\n", str(len(cp.stdout)))
+
+    out4 = os.path.join(tmp, "delay.png")
+    t0 = time.time()
+    env.run(["full", "-p", out4, "-d", "300"], capture_output=True)
+    check("CLI -d delay", time.time() - t0 >= 0.28)
+
+    out5 = os.path.join(tmp, "screen0.png")
+    r = env.run(["screen", "-n", "0", "-p", out5], capture_output=True)
+    check("CLI screen -n 0", r.returncode == 0 and png_size(out5) == (1280, 900), str(png_size(out5)))
+
 
 def test_gui(env, tmp):
     if not HAVE_XLIB:
@@ -237,6 +253,20 @@ def test_gui(env, tmp):
     except subprocess.TimeoutExpired:
         p.kill()
     check("gui Esc cancels", p.returncode == 0 and not os.path.exists(out2))
+
+    # gui --region: pre-selected rectangle, Enter accepts it (then Enter saves)
+    out3 = os.path.join(tmp, "gui-region.png")
+    p = env.popen(["gui", "--region", "100,100,300,200", "--path", out3], stdout=subprocess.DEVNULL)
+    time.sleep(1.0)
+    d = env.x()
+    key(d, "Return")
+    time.sleep(0.5)
+    key(d, "Return")
+    try:
+        p.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        p.kill()
+    check("gui --region preselected", p.returncode == 0 and png_size(out3) == (300, 200), str(png_size(out3)))
 
 
 def test_daemon(env, tmp):

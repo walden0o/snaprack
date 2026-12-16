@@ -29,6 +29,7 @@ pub fn select_region(
     orig: &[u8],
     width: u16,
     height: u16,
+    initial: Option<Selection>,
 ) -> Result<Option<Selection>, String> {
     let win = conn.generate_id().map_err(|e| format!("id: {e}"))?;
     let gc = conn.generate_id().map_err(|e| format!("id: {e}"))?;
@@ -79,8 +80,9 @@ pub fn select_region(
     let mut start: Option<(i16, i16)> = None;
     let mut cur: (i16, i16) = (0, 0);
     let mut dragging = false;
+    let mut sel = initial;
 
-    draw(conn, win, gc, screen.root_depth, orig, &mut frame, width, height, None);
+    draw(conn, win, gc, screen.root_depth, orig, &mut frame, width, height, sel);
     conn.flush().ok();
 
     loop {
@@ -89,7 +91,6 @@ pub fn select_region(
             .map_err(|e| format!("wait_for_event: {e}"))?;
         match ev {
             Event::Expose(_) => {
-                let sel = if dragging { Some(norm(start, cur)) } else { None };
                 draw(conn, win, gc, screen.root_depth, orig, &mut frame, width, height, sel);
                 conn.flush().ok();
             }
@@ -103,7 +104,7 @@ pub fn select_region(
             Event::MotionNotify(m) => {
                 if dragging {
                     cur = (m.event_x, m.event_y);
-                    let sel = Some(norm(start, cur));
+                    sel = Some(norm(start, cur));
                     draw(conn, win, gc, screen.root_depth, orig, &mut frame, width, height, sel);
                     conn.flush().ok();
                 }
@@ -120,9 +121,21 @@ pub fn select_region(
                         conn.flush().ok();
                         return Ok(Some(s));
                     }
+                    sel = Some(s);
                 }
             }
             Event::KeyPress(kp) => {
+                if is_enter(conn, kp.detail) {
+                    if let Some(s) = sel {
+                        if s.w >= 2 && s.h >= 2 {
+                            let _ = conn.ungrab_pointer(x11rb::CURRENT_TIME);
+                            let _ = conn.ungrab_keyboard(x11rb::CURRENT_TIME);
+                            let _ = conn.destroy_window(win);
+                            conn.flush().ok();
+                            return Ok(Some(s));
+                        }
+                    }
+                }
                 if is_escape(conn, kp.detail) {
                     let _ = conn.ungrab_pointer(x11rb::CURRENT_TIME);
                     let _ = conn.ungrab_keyboard(x11rb::CURRENT_TIME);
@@ -144,6 +157,18 @@ fn norm(a: Option<(i16, i16)>, b: (i16, i16)) -> Selection {
     let w = (x0.max(x1) - x).max(0) as u16;
     let h = (y0.max(y1) - y).max(0) as u16;
     Selection { x, y, w, h }
+}
+
+fn is_enter(conn: &RustConnection, keycode: u8) -> bool {
+    // XK_Return = 0xff0d, XK_KP_Enter = 0xff8d.
+    if let Ok(cookie) = conn.get_keyboard_mapping(keycode, 1) {
+        if let Ok(reply) = cookie.reply() {
+            if let Some(sym) = reply.keysyms.first() {
+                return *sym == 0xff0d || *sym == 0xff8d;
+            }
+        }
+    }
+    keycode == 36
 }
 
 fn is_escape(conn: &RustConnection, keycode: u8) -> bool {
@@ -934,5 +959,5 @@ fn copy_to_clipboard(rgba: &[u8], width: u16, height: u16) {
     let _ = std::process::Command::new("xclip")
         .args(["-selection", "clipboard", "-t", "image/png", "-i"])
         .arg(&path)
-        .spawn();
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
 }

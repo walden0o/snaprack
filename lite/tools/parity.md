@@ -6,6 +6,7 @@ Status of the no-Qt build against the Qt build. Updated as milestones land.
 | Area | Qt build | Lite | Notes |
 |---|---|---|---|
 | `full` / `screen` / `region` capture | yes | **yes (tested)** | RandR monitor enumeration, Xft.dpi reported |
+| CLI `-p/--path`, `-c/--clipboard`, `-d/--delay`, `-n/--number`, `--region` | yes | **yes (tested)** | `--region` = initial selection in `gui` |
 | `gui` interactive selection | yes | **yes (tested)** | drag, Esc cancels |
 | Annotation: pencil/line/arrow/rect/ellipse | yes | **yes (tested)** | |
 | Annotation: pixelate/invert | yes | **yes** | |
