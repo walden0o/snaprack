@@ -8,9 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{
-    ChangeGCAux, ConnectionExt, CreateWindowAux, EventMask, ImageFormat, WindowClass,
-};
+use x11rb::protocol::xproto::{ChangeGCAux, ConnectionExt, EventMask, ImageFormat};
 use x11rb::rust_connection::RustConnection;
 
 pub const DWELL_MS: u64 = 400;
@@ -59,33 +57,21 @@ pub fn new(conn: &RustConnection, screen: &x11rb::protocol::xproto::Screen) -> R
     let w = 660u16.min(screen.width_in_pixels.saturating_sub(24));
     let h = 260u16;
     let x = ((screen.width_in_pixels as i32 - w as i32) / 2) as i16;
-    let win = conn.generate_id().map_err(|e| format!("id: {e}"))?;
-    let gc = conn.generate_id().map_err(|e| format!("id: {e}"))?;
-    conn.create_window(
-        screen.root_depth,
-        win,
-        screen.root,
+    // X11's built-in "fixed" core font: text is rendered by the server, so
+    // the daemon does not need a font rasteriser (fontdue alone costs ~18 MB).
+    let sw = crate::platform::x11::create_window(
+        conn,
+        screen,
         x,
         0,
         w,
         h,
-        0,
-        WindowClass::INPUT_OUTPUT,
-        screen.root_visual,
-        &CreateWindowAux::new()
-            .background_pixel(0x101010)
-            .override_redirect(1)
-            .event_mask(EventMask::EXPOSURE | EventMask::BUTTON_PRESS),
-    )
-    .map_err(|e| format!("rack create_window: {e}"))?;
-    conn.create_gc(gc, win, &Default::default())
-        .map_err(|e| format!("rack create_gc: {e}"))?;
-    // X11's built-in "fixed" core font: text is rendered by the server, so
-    // the daemon does not need a font rasteriser (fontdue alone costs ~18 MB).
-    let font = conn.generate_id().map_err(|e| format!("id: {e}"))?;
-    conn.open_font(font, b"fixed")
-        .map_err(|e| format!("open_font: {e}"))?;
-    conn.change_gc(gc, &ChangeGCAux::new().font(font)).ok();
+        0x101010,
+        EventMask::EXPOSURE | EventMask::BUTTON_PRESS,
+    )?;
+    let win = sw.win;
+    let gc = sw.gc;
+    let font = crate::platform::x11::open_core_font(conn, gc)?;
     Ok(Rack {
         win,
         gc,

@@ -2,9 +2,7 @@
 // Full, Settings). Same minimalist core-font drawing as the settings window.
 
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{
-    ChangeGCAux, ConnectionExt, CreateWindowAux, EventMask, ImageFormat, WindowClass,
-};
+use x11rb::protocol::xproto::{ChangeGCAux, ConnectionExt, EventMask, ImageFormat};
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 
@@ -31,30 +29,19 @@ pub fn run() -> Result<(), String> {
     let screen = conn.setup().roots[screen_num].clone();
     let x = ((screen.width_in_pixels as i16) - W as i16) / 2;
     let y = ((screen.height_in_pixels as i16) - H as i16) / 2;
-    let win = conn.generate_id().map_err(|e| format!("id: {e}"))?;
-    let gc = conn.generate_id().map_err(|e| format!("id: {e}"))?;
-    conn.create_window(
-        screen.root_depth,
-        win,
-        screen.root,
+    let sw = crate::platform::x11::create_window(
+        &conn,
+        &screen,
         x,
         y,
         W,
         H,
-        0,
-        WindowClass::INPUT_OUTPUT,
-        screen.root_visual,
-        &CreateWindowAux::new()
-            .background_pixel(0x181818)
-            .override_redirect(1)
-            .event_mask(EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS),
-    )
-    .map_err(|e| format!("create_window: {e}"))?;
-    conn.create_gc(gc, win, &Default::default())
-        .map_err(|e| format!("create_gc: {e}"))?;
-    let font = conn.generate_id().map_err(|e| format!("id: {e}"))?;
-    conn.open_font(font, b"fixed").map_err(|e| format!("open_font: {e}"))?;
-    conn.change_gc(gc, &ChangeGCAux::new().font(font)).ok();
+        0x181818,
+        EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS,
+    )?;
+    let win = sw.win;
+    let gc = sw.gc;
+    crate::platform::x11::open_core_font(&conn, gc)?;
     conn.map_window(win).map_err(|e| format!("map: {e}"))?;
     conn.grab_keyboard(false, win, x11rb::CURRENT_TIME,
                        x11rb::protocol::xproto::GrabMode::ASYNC,

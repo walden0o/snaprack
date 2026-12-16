@@ -3,7 +3,10 @@
 
 use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as RandrConnectionExt;
-use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, ImageFormat, Screen};
+use x11rb::protocol::xproto::{
+    AtomEnum, ChangeGCAux, ConnectionExt, CreateWindowAux, EventMask, ImageFormat, Screen,
+    WindowClass,
+};
 use x11rb::rust_connection::RustConnection;
 
 #[derive(Clone)]
@@ -129,3 +132,52 @@ pub fn grab(conn: &RustConnection, x: i16, y: i16, width: u16, height: u16) -> R
     Ok(rgba)
 }
 
+
+/// Shared X11 boilerplate: override-redirect window + GC.
+pub struct SimpleWindow {
+    pub win: u32,
+    pub gc: u32,
+}
+
+pub fn create_window(
+    conn: &RustConnection,
+    screen: &Screen,
+    x: i16,
+    y: i16,
+    w: u16,
+    h: u16,
+    background: u32,
+    events: EventMask,
+) -> Result<SimpleWindow, String> {
+    let win = conn.generate_id().map_err(|e| format!("id: {e}"))?;
+    let gc = conn.generate_id().map_err(|e| format!("id: {e}"))?;
+    conn.create_window(
+        screen.root_depth,
+        win,
+        screen.root,
+        x,
+        y,
+        w,
+        h,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        screen.root_visual,
+        &CreateWindowAux::new()
+            .background_pixel(background)
+            .override_redirect(1)
+            .event_mask(events),
+    )
+    .map_err(|e| format!("create_window: {e}"))?;
+    conn.create_gc(gc, win, &Default::default())
+        .map_err(|e| format!("create_gc: {e}"))?;
+    Ok(SimpleWindow { win, gc })
+}
+
+/// Attach X11's built-in core "fixed" font to a GC (server-side text).
+pub fn open_core_font(conn: &RustConnection, gc: u32) -> Result<u32, String> {
+    let font = conn.generate_id().map_err(|e| format!("id: {e}"))?;
+    conn.open_font(font, b"fixed")
+        .map_err(|e| format!("open_font: {e}"))?;
+    conn.change_gc(gc, &ChangeGCAux::new().font(font)).ok();
+    Ok(font)
+}
