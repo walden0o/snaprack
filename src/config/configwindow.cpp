@@ -129,13 +129,10 @@ ConfigWindow::ConfigWindow(QWidget* parent)
             QIcon(modifier + "shortcut.svg"),
             tr("Shortcuts"));
 
-    connect(m_navList,
-            &QListWidget::currentRowChanged,
-            this,
-            [this](int row) {
-                ensurePageBuilt(row);
-                m_stack->setCurrentIndex(row);
-            });
+    connect(m_navList, &QListWidget::currentRowChanged, this, [this](int row) {
+        ensurePageBuilt(row);
+        m_stack->setCurrentIndex(row);
+    });
     m_navList->setCurrentRow(0);
 }
 
@@ -145,9 +142,8 @@ void ConfigWindow::addPage(std::function<QWidget*()> build,
                            const QString& title)
 {
     auto* tab = new QWidget();
-    tab->setStyleSheet(
-      QStringLiteral("background: %1;")
-        .arg(settingstheme::token(QStringLiteral("pageBg"))));
+    tab->setStyleSheet(QStringLiteral("background: %1;")
+                         .arg(settingstheme::token(QStringLiteral("pageBg"))));
     auto* tabLayout = new QVBoxLayout(tab);
     auto* scroll = new QScrollArea(tab);
     scroll->setWidgetResizable(true);

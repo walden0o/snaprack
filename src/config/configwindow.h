@@ -3,8 +3,8 @@
 
 #pragma once
 
-#include <QWidget>
 #include <QVector>
+#include <QWidget>
 #include <functional>
 
 class QFileSystemWatcher;

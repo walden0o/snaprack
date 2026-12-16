@@ -103,11 +103,11 @@ bool RackContentModel::add(QString text, QImage image)
         entry.fullImage = std::move(image);
         // The list only draws a preview; keeping the original decoded until
         // the payload is persisted would pin the whole history in memory.
-        entry.preview = QPixmap::fromImage(entry.fullImage.scaled(
-          RackPreviewWidth,
-          RackPreviewHeight,
-          Qt::KeepAspectRatio,
-          Qt::SmoothTransformation));
+        entry.preview =
+          QPixmap::fromImage(entry.fullImage.scaled(RackPreviewWidth,
+                                                    RackPreviewHeight,
+                                                    Qt::KeepAspectRatio,
+                                                    Qt::SmoothTransformation));
     }
     m_entries.prepend(std::move(entry));
     trim();

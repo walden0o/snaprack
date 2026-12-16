@@ -772,9 +772,8 @@ void RackWindow::refresh()
             item->setText(QStringLiteral("%1  %2").arg(time, line.left(120)));
             item->setToolTip(value.text.left(1000));
         } else {
-            const QSize size = value.imageSize.isValid()
-                                 ? value.imageSize
-                                 : value.preview.size();
+            const QSize size = value.imageSize.isValid() ? value.imageSize
+                                                         : value.preview.size();
             item->setText(clipboard ? QStringLiteral("%1  %2 × %3")
                                         .arg(time)
                                         .arg(size.width())

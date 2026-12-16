@@ -112,9 +112,9 @@ void persistModel(RackContentModel& model,
     QVector<QPair<QString, QString>> persisted;
     for (const auto& entry : model.entries()) {
         const bool imageEntry = entry.isImage();
-        const QString payloadPath = dir.filePath(
-          entry.id + (imageEntry ? QStringLiteral(".png")
-                                 : QStringLiteral(".txt")));
+        const QString payloadPath =
+          dir.filePath(entry.id + (imageEntry ? QStringLiteral(".png")
+                                              : QStringLiteral(".txt")));
         bool payloadOk = QFile::exists(payloadPath);
         if (!payloadOk) {
             if (imageEntry) {
@@ -226,11 +226,11 @@ QVector<RackEntry> loadEntries(const QString& name)
                     if (!dims.isValid()) {
                         dims = full.size();
                     }
-                    entry.preview = QPixmap::fromImage(full.scaled(
-                      RackPreviewWidth,
-                      RackPreviewHeight,
-                      Qt::KeepAspectRatio,
-                      Qt::SmoothTransformation));
+                    entry.preview =
+                      QPixmap::fromImage(full.scaled(RackPreviewWidth,
+                                                     RackPreviewHeight,
+                                                     Qt::KeepAspectRatio,
+                                                     Qt::SmoothTransformation));
                     if (!entry.preview.isNull()) {
                         const auto ownerOnly =
                           QFileDevice::ReadOwner | QFileDevice::WriteOwner;
