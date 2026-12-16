@@ -12,8 +12,11 @@ cargo run --release -- screens           # RandR monitor list + Xft.dpi scale
 cargo run --release -- full --path /tmp/shot.png
 cargo run --release -- screen --screen 0 --path /tmp/shot.png
 cargo run --release -- region --region 10,20,300,200 --path /tmp/shot.png
-cargo run --release -- gui --path /tmp/shot.png   # interactive selection (Esc cancels)
+cargo run --release -- gui --path /tmp/shot.png   # select + annotate (Esc cancels)
 ```
+
+Annotation keys: `p` pencil, `l` line, `a` arrow, `r` rect, `e` ellipse,
+`b` pixelate, `i` invert, Ctrl+Z undo, Enter confirm, Esc cancel.
 
 ## Measured (first M1 slice, Xvfb 1280x900)
 
@@ -22,5 +25,7 @@ cargo run --release -- gui --path /tmp/shot.png   # interactive selection (Esc c
 | binary | 0.52 MB | 1.86 MB + Qt |
 | `full` capture peak RSS | 8.1 MB | 67.8 MB |
 | `full` capture peak PSS | 6.5 MB | 24.9 MB |
-| `gui` overlay peak RSS | 11.4 MB | 67.8 MB |
-| `gui` overlay peak PSS | 9.7 MB | 24.9 MB |
+| `gui` selection overlay RSS | 11.4 MB | 67.8 MB |
+| `gui` selection overlay PSS | 9.7 MB | 24.9 MB |
+| `gui` annotate phase RSS | 16.3 MB | 67.8 MB |
+| `gui` annotate phase PSS | 14.3 MB | 24.9 MB |

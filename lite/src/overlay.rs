@@ -230,3 +230,430 @@ fn inside(sel: Option<Selection>, x: usize, y: usize, w: usize, h: usize) -> boo
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// M2-b: annotation editor over the selected region.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    Pencil,
+    Line,
+    Arrow,
+    Rect,
+    Ellipse,
+    Pixelate,
+    Invert,
+}
+
+struct Undo {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    data: Vec<u8>,
+}
+
+pub fn annotate(
+    conn: &RustConnection,
+    screen: &Screen,
+    mut canvas: Vec<u8>,
+    width: u16,
+    height: u16,
+    sel: Selection,
+) -> Result<Option<Vec<u8>>, String> {
+    let win = conn.generate_id().map_err(|e| format!("id: {e}"))?;
+    let gc = conn.generate_id().map_err(|e| format!("id: {e}"))?;
+    let event_mask = EventMask::EXPOSURE
+        | EventMask::BUTTON_PRESS
+        | EventMask::BUTTON_RELEASE
+        | EventMask::POINTER_MOTION
+        | EventMask::KEY_PRESS;
+    conn.create_window(
+        screen.root_depth,
+        win,
+        screen.root,
+        0,
+        0,
+        width,
+        height,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        screen.root_visual,
+        &CreateWindowAux::new()
+            .background_pixel(0)
+            .override_redirect(1)
+            .event_mask(event_mask),
+    )
+    .map_err(|e| format!("create_window: {e}"))?;
+    conn.create_gc(gc, win, &Default::default())
+        .map_err(|e| format!("create_gc: {e}"))?;
+    conn.map_window(win).map_err(|e| format!("map: {e}"))?;
+    conn.grab_pointer(
+        false,
+        win,
+        event_mask,
+        GrabMode::ASYNC,
+        GrabMode::ASYNC,
+        x11rb::NONE,
+        x11rb::NONE,
+        x11rb::CURRENT_TIME,
+    )
+    .map_err(|e| format!("grab_pointer: {e}"))?;
+    conn.grab_keyboard(false, win, x11rb::CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC)
+        .map_err(|e| format!("grab_keyboard: {e}"))?;
+    conn.flush().map_err(|e| format!("flush: {e}"))?;
+
+    let w = width as usize;
+    let h = height as usize;
+    let mut preview = vec![0u8; canvas.len()];
+    let mut frame = vec![0u8; canvas.len()];
+    let mut undo: Vec<Undo> = Vec::new();
+    let mut tool = Tool::Pencil;
+    let color = [255u8, 0, 0, 255];
+    let thickness: i32 = 4;
+
+    let mut dragging = false;
+    let mut drag_start: (i32, i32) = (0, 0);
+    let mut cur: (i32, i32) = (0, 0);
+    let mut stroke: Vec<(i32, i32)> = Vec::new();
+
+    let paint = |tool: Tool, canvas: &Vec<u8>, preview: &mut Vec<u8>, frame: &mut Vec<u8>,
+                  dragging: bool, drag_start: (i32, i32), cur: (i32, i32), stroke: &Vec<(i32, i32)>| {
+        if dragging {
+            preview.copy_from_slice(canvas);
+            match tool {
+                Tool::Pencil => {
+                    for i in 1..stroke.len() {
+                        draw_line(preview, w, h, stroke[i - 1], stroke[i], color, thickness);
+                    }
+                }
+                Tool::Line => draw_line(preview, w, h, drag_start, cur, color, thickness),
+                Tool::Arrow => draw_arrow(preview, w, h, drag_start, cur, color, thickness),
+                Tool::Rect => draw_rect(preview, w, h, drag_start, cur, color, thickness),
+                Tool::Ellipse => draw_ellipse(preview, w, h, drag_start, cur, color, thickness),
+                Tool::Pixelate => draw_pixelate(preview, w, h, drag_start, cur),
+                Tool::Invert => draw_invert(preview, w, h, drag_start, cur),
+            }
+        }
+        render(frame, if dragging { preview } else { canvas }, w, h, sel);
+    };
+
+    paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke);
+    put(conn, win, gc, screen.root_depth, width, height, &frame);
+
+    loop {
+        let ev = conn.wait_for_event().map_err(|e| format!("wait_for_event: {e}"))?;
+        match ev {
+            Event::Expose(_) => {
+                paint(tool, &canvas, &mut preview, &mut frame, dragging, drag_start, cur, &stroke);
+                put(conn, win, gc, screen.root_depth, width, height, &frame);
+            }
+            Event::ButtonPress(bp) if bp.detail == 1 => {
+                dragging = true;
+                drag_start = (bp.event_x as i32, bp.event_y as i32);
+                cur = drag_start;
+                stroke.clear();
+                stroke.push(drag_start);
+                paint(tool, &canvas, &mut preview, &mut frame, dragging, drag_start, cur, &stroke);
+                put(conn, win, gc, screen.root_depth, width, height, &frame);
+            }
+            Event::MotionNotify(m) => {
+                if dragging {
+                    cur = (m.event_x as i32, m.event_y as i32);
+                    if tool == Tool::Pencil {
+                        stroke.push(cur);
+                    }
+                    paint(tool, &canvas, &mut preview, &mut frame, dragging, drag_start, cur, &stroke);
+                    put(conn, win, gc, screen.root_depth, width, height, &frame);
+                }
+            }
+            Event::ButtonRelease(br) if br.detail == 1 && dragging => {
+                dragging = false;
+                cur = (br.event_x as i32, br.event_y as i32);
+                if tool == Tool::Pencil {
+                    stroke.push(cur);
+                }
+                let (bx, by, bw, bh) = if tool == Tool::Pencil {
+                    bbox_of_points(&stroke, thickness)
+                } else {
+                    bbox_of_points(&[drag_start, cur], thickness)
+                };
+                let (bx, by, bw, bh) = clip_bbox(bx, by, bw, bh, w, h);
+                if bw > 0 && bh > 0 {
+                    let prev = extract(&canvas, w, bx, by, bw, bh);
+                    if tool == Tool::Pencil {
+                        for i in 1..stroke.len() {
+                            draw_line(&mut canvas, w, h, stroke[i - 1], stroke[i], color, thickness);
+                        }
+                    } else {
+                        match tool {
+                            Tool::Line => draw_line(&mut canvas, w, h, drag_start, cur, color, thickness),
+                            Tool::Arrow => draw_arrow(&mut canvas, w, h, drag_start, cur, color, thickness),
+                            Tool::Rect => draw_rect(&mut canvas, w, h, drag_start, cur, color, thickness),
+                            Tool::Ellipse => draw_ellipse(&mut canvas, w, h, drag_start, cur, color, thickness),
+                            Tool::Pixelate => draw_pixelate(&mut canvas, w, h, drag_start, cur),
+                            Tool::Invert => draw_invert(&mut canvas, w, h, drag_start, cur),
+                            _ => {}
+                        }
+                    }
+                    undo.push(Undo { x: bx as u32, y: by as u32, w: bw as u32, h: bh as u32, data: prev });
+                }
+                paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke);
+                put(conn, win, gc, screen.root_depth, width, height, &frame);
+            }
+            Event::KeyPress(kp) => {
+                if let Some(c) = key_char(conn, kp.detail) {
+                    match c {
+                        'p' => tool = Tool::Pencil,
+                        'l' => tool = Tool::Line,
+                        'a' => tool = Tool::Arrow,
+                        'r' => tool = Tool::Rect,
+                        'e' => tool = Tool::Ellipse,
+                        'b' => tool = Tool::Pixelate,
+                        'i' => tool = Tool::Invert,
+                        'z' => {
+                            if kp.state.contains(x11rb::protocol::xproto::KeyButMask::CONTROL) {
+                                if let Some(u) = undo.pop() {
+                                    put_region(&mut canvas, w, u.x as usize, u.y as usize, u.w as usize, u.h as usize, &u.data);
+                                    paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke);
+                                    put(conn, win, gc, screen.root_depth, width, height, &frame);
+                                }
+                            }
+                        }
+                        '\r' | '\n' => {
+                            let mut out = Vec::with_capacity(sel.w as usize * sel.h as usize * 4);
+                            for y in 0..sel.h as usize {
+                                let row = (sel.y as usize + y) * w * 4 + sel.x as usize * 4;
+                                out.extend_from_slice(&canvas[row..row + sel.w as usize * 4]);
+                            }
+                            cleanup(conn, win);
+                            return Ok(Some(out));
+                        }
+                        _ => {}
+                    }
+                }
+                if is_escape(conn, kp.detail) {
+                    cleanup(conn, win);
+                    return Ok(None);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn cleanup(conn: &RustConnection, win: u32) {
+    let _ = conn.ungrab_pointer(x11rb::CURRENT_TIME);
+    let _ = conn.ungrab_keyboard(x11rb::CURRENT_TIME);
+    let _ = conn.destroy_window(win);
+    conn.flush().ok();
+}
+
+fn put(conn: &RustConnection, win: u32, gc: u32, depth: u8, width: u16, height: u16, frame: &[u8]) {
+    conn.put_image(ImageFormat::Z_PIXMAP, win, gc, width, height, 0, 0, 0, depth, frame).ok();
+    conn.flush().ok();
+}
+
+fn key_char(conn: &RustConnection, keycode: u8) -> Option<char> {
+    if let Ok(cookie) = conn.get_keyboard_mapping(keycode, 1) {
+        if let Ok(reply) = cookie.reply() {
+            if let Some(sym) = reply.keysyms.first() {
+                let s = *sym;
+                if s >= 0x20 && s <= 0x7e {
+                    let c = s as u8 as char;
+                    return Some(c.to_ascii_lowercase());
+                }
+                if s == 0xff0d || s == 0xff8d {
+                    return Some('\r');
+                }
+                if s == 0xff1b {
+                    return Some('\x1b');
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Dim everything outside the selection, keep the selection bright, draw border.
+fn render(frame: &mut [u8], src: &[u8], w: usize, h: usize, sel: Selection) {
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            let xi = x as i32;
+            let yi = y as i32;
+            let inside = xi >= sel.x as i32
+                && xi < sel.x as i32 + sel.w as i32
+                && yi >= sel.y as i32
+                && yi < sel.y as i32 + sel.h as i32;
+            let (r, g, b) = (src[i], src[i + 1], src[i + 2]);
+            let (nr, ng, nb) = if inside {
+                (r, g, b)
+            } else {
+                ((r as u16 * 55 / 100) as u8, (g as u16 * 55 / 100) as u8, (b as u16 * 55 / 100) as u8)
+            };
+            frame[i] = nb;
+            frame[i + 1] = ng;
+            frame[i + 2] = nr;
+            frame[i + 3] = 0;
+        }
+    }
+    let x0 = sel.x as i32;
+    let y0 = sel.y as i32;
+    let x1 = (x0 + sel.w as i32).min(w as i32);
+    let y1 = (y0 + sel.h as i32).min(h as i32);
+    for x in x0.max(0)..x1 {
+        for y in [y0, y1 - 1] {
+            if y >= 0 && (y as usize) < h && (x as usize) < w {
+                let i = (y as usize * w + x as usize) * 4;
+                frame[i] = 0xe4;
+                frame[i + 1] = 0x84;
+                frame[i + 2] = 0x35;
+            }
+        }
+    }
+    for y in y0.max(0)..y1 {
+        for x in [x0, x1 - 1] {
+            if x >= 0 && (x as usize) < w && (y as usize) < h {
+                let i = (y as usize * w + x as usize) * 4;
+                frame[i] = 0xe4;
+                frame[i + 1] = 0x84;
+                frame[i + 2] = 0x35;
+            }
+        }
+    }
+}
+
+fn extract(buf: &[u8], w: usize, x: i32, y: i32, bw: i32, bh: i32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bw as usize * bh as usize * 4);
+    for row in 0..bh as usize {
+        let start = ((y as usize + row) * w + x as usize) * 4;
+        out.extend_from_slice(&buf[start..start + bw as usize * 4]);
+    }
+    out
+}
+
+fn put_region(buf: &mut [u8], w: usize, x: usize, y: usize, bw: usize, bh: usize, data: &[u8]) {
+    for row in 0..bh {
+        let start = (y + row) * w * 4 + x * 4;
+        buf[start..start + bw * 4].copy_from_slice(&data[row * bw * 4..(row + 1) * bw * 4]);
+    }
+}
+
+fn bbox_of_points(pts: &[(i32, i32)], t: i32) -> (i32, i32, i32, i32) {
+    if pts.is_empty() { return (0, 0, 0, 0); }
+    let mut minx = i32::MAX; let mut miny = i32::MAX; let mut maxx = i32::MIN; let mut maxy = i32::MIN;
+    for &(x, y) in pts {
+        minx = minx.min(x - t); miny = miny.min(y - t);
+        maxx = maxx.max(x + t); maxy = maxy.max(y + t);
+    }
+    (minx, miny, maxx - minx, maxy - miny)
+}
+
+fn clip_bbox(x: i32, y: i32, w: i32, h: i32, fw: usize, fh: usize) -> (i32, i32, i32, i32) {
+    let x0 = x.max(0);
+    let y0 = y.max(0);
+    let x1 = (x + w).min(fw as i32);
+    let y1 = (y + h).min(fh as i32);
+    (x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
+}
+
+fn setp(buf: &mut [u8], w: usize, h: usize, x: i32, y: i32, c: [u8; 4]) {
+    if x < 0 || y < 0 || x as usize >= w || y as usize >= h { return; }
+    let i = (y as usize * w + x as usize) * 4;
+    buf[i] = c[0]; buf[i + 1] = c[1]; buf[i + 2] = c[2]; buf[i + 3] = c[3];
+}
+
+fn draw_line(buf: &mut [u8], w: usize, h: usize, a: (i32, i32), b: (i32, i32), c: [u8; 4], t: i32) {
+    let minx = a.0.min(b.0) - t; let miny = a.1.min(b.1) - t;
+    let maxx = a.0.max(b.0) + t; let maxy = a.1.max(b.1) + t;
+    let dx = (b.0 - a.0) as f64; let dy = (b.1 - a.1) as f64;
+    let len2 = dx * dx + dy * dy;
+    let r = (t as f64 / 2.0).max(0.5);
+    for y in miny..=maxy {
+        for x in minx..=maxx {
+            let px = (x - a.0) as f64; let py = (y - a.1) as f64;
+            let d = if len2 == 0.0 { (px * px + py * py).sqrt() } else {
+                let u = ((px * dx + py * dy) / len2).clamp(0.0, 1.0);
+                let qx = px - u * dx; let qy = py - u * dy;
+                (qx * qx + qy * qy).sqrt()
+            };
+            if d <= r { setp(buf, w, h, x, y, c); }
+        }
+    }
+}
+
+fn draw_arrow(buf: &mut [u8], w: usize, h: usize, a: (i32, i32), b: (i32, i32), c: [u8; 4], t: i32) {
+    draw_line(buf, w, h, a, b, c, t);
+    let ang = ((b.1 - a.1) as f64).atan2((b.0 - a.0) as f64);
+    let len = 12f64.max(t as f64 * 3.0);
+    for s in [-1.0f64, 1.0] {
+        let x = b.0 as f64 + len * (ang + s * std::f64::consts::PI / 7.0).cos();
+        let y = b.1 as f64 + len * (ang + s * std::f64::consts::PI / 7.0).sin();
+        draw_line(buf, w, h, b, (x as i32, y as i32), c, t);
+    }
+}
+
+fn draw_rect(buf: &mut [u8], w: usize, h: usize, a: (i32, i32), b: (i32, i32), c: [u8; 4], t: i32) {
+    let (x0, y0) = (a.0.min(b.0), a.1.min(b.1));
+    let (x1, y1) = (a.0.max(b.0), a.1.max(b.1));
+    for x in x0..=x1 {
+        for k in 0..t { setp(buf, w, h, x, y0 + k, c); setp(buf, w, h, x, y1 - k, c); }
+    }
+    for y in y0..=y1 {
+        for k in 0..t { setp(buf, w, h, x0 + k, y, c); setp(buf, w, h, x1 - k, y, c); }
+    }
+}
+
+fn draw_ellipse(buf: &mut [u8], w: usize, h: usize, a: (i32, i32), b: (i32, i32), c: [u8; 4], t: i32) {
+    let cx = (a.0 + b.0) as f64 / 2.0; let cy = (a.1 + b.1) as f64 / 2.0;
+    let rx = ((b.0 - a.0).abs() as f64 / 2.0).max(1.0); let ry = ((b.1 - a.1).abs() as f64 / 2.0).max(1.0);
+    let minx = (cx - rx - t as f64) as i32; let maxx = (cx + rx + t as f64) as i32;
+    let miny = (cy - ry - t as f64) as i32; let maxy = (cy + ry + t as f64) as i32;
+    let eps = 1.5 / rx.min(ry);
+    for y in miny..=maxy {
+        for x in minx..=maxx {
+            let v = ((x as f64 - cx) / rx).powi(2) + ((y as f64 - cy) / ry).powi(2);
+            if (v - 1.0).abs() <= eps { setp(buf, w, h, x, y, c); }
+        }
+    }
+}
+
+fn draw_pixelate(buf: &mut [u8], w: usize, h: usize, a: (i32, i32), b: (i32, i32)) {
+    let (x0, y0) = (a.0.min(b.0), a.1.min(b.1));
+    let (x1, y1) = (a.0.max(b.0), a.1.max(b.1));
+    let block = 16i32;
+    let mut by = y0;
+    while by <= y1 {
+        let mut bx = x0;
+        while bx <= x1 {
+            let bw = block.min(x1 - bx + 1);
+            let bh = block.min(y1 - by + 1);
+            let mut r = 0u64; let mut g = 0u64; let mut bl = 0u64; let mut n = 0u64;
+            for y in by..by + bh { for x in bx..bx + bw {
+                if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h {
+                    let i = (y as usize * w + x as usize) * 4;
+                    r += buf[i] as u64; g += buf[i + 1] as u64; bl += buf[i + 2] as u64; n += 1;
+                }
+            }}
+            if n > 0 {
+                let c = [(r / n) as u8, (g / n) as u8, (bl / n) as u8, 255];
+                for y in by..by + bh { for x in bx..bx + bw { setp(buf, w, h, x, y, c); } }
+            }
+            bx += block;
+        }
+        by += block;
+    }
+}
+
+fn draw_invert(buf: &mut [u8], w: usize, h: usize, a: (i32, i32), b: (i32, i32)) {
+    let (x0, y0) = (a.0.min(b.0), a.1.min(b.1));
+    let (x1, y1) = (a.0.max(b.0), a.1.max(b.1));
+    for y in y0..=y1 { for x in x0..=x1 {
+        if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h {
+            let i = (y as usize * w + x as usize) * 4;
+            buf[i] = 255 - buf[i]; buf[i + 1] = 255 - buf[i + 1]; buf[i + 2] = 255 - buf[i + 2];
+        }
+    }}
+}

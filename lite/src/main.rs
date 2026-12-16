@@ -334,20 +334,15 @@ fn capture_gui(args: &[String]) -> Result<Option<String>, String> {
     let width = screen.width_in_pixels;
     let height = screen.height_in_pixels;
     let orig = grab(&conn, 0, 0, width, height)?;
-    match overlay::select_region(&conn, &screen, &orig, width, height)? {
-        None => Ok(None),
-        Some(sel) => {
-            let path = arg_value(args, &["--path", "-p"])
-                .map(String::from)
-                .unwrap_or_else(|| default_path("gui"));
-            let stride = width as usize * 4;
-            let mut rgba = Vec::with_capacity(sel.w as usize * sel.h as usize * 4);
-            for y in 0..sel.h as usize {
-                let row = (sel.y as usize + y) * stride + sel.x as usize * 4;
-                rgba.extend_from_slice(&orig[row..row + sel.w as usize * 4]);
-            }
-            save_png(&path, sel.w, sel.h, &rgba)?;
-            Ok(Some(path))
-        }
-    }
+    let Some(sel) = overlay::select_region(&conn, &screen, &orig, width, height)? else {
+        return Ok(None);
+    };
+    let Some(rgba) = overlay::annotate(&conn, &screen, orig, width, height, sel)? else {
+        return Ok(None);
+    };
+    let path = arg_value(args, &["--path", "-p"])
+        .map(String::from)
+        .unwrap_or_else(|| default_path("gui"));
+    save_png(&path, sel.w, sel.h, &rgba)?;
+    Ok(Some(path))
 }
