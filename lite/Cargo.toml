@@ -10,7 +10,7 @@ name = "snaprack-lite"
 path = "src/main.rs"
 
 [dependencies]
-x11rb = { version = "0.13", features = ["randr"] }
+x11rb = { version = "0.13", features = ["randr", "xfixes"] }
 png = "0.17"
 fontdue = "0.8"
 

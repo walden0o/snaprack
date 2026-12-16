@@ -13,6 +13,7 @@ use x11rb::protocol::randr::ConnectionExt as RandrConnectionExt;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, ImageFormat, Screen};
 use x11rb::rust_connection::RustConnection;
 
+mod daemon;
 mod overlay;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -24,6 +25,10 @@ fn main() -> ExitCode {
             println!("snaprack-lite {VERSION}");
             ExitCode::SUCCESS
         }
+        Some("daemon") => match daemon::run_daemon() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => fail(&err),
+        },
         Some("screens") => match list_screens() {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => fail(&err),
@@ -71,6 +76,7 @@ usage:
   snaprack-lite screen [--screen N] [--path FILE]
   snaprack-lite region --region X,Y,W,H|WxH+X+Y [--path FILE]
   snaprack-lite gui [--path FILE]              select a region interactively
+  snaprack-lite daemon                         run the background daemon (clipboard history)
   snaprack-lite --version
 "
     );

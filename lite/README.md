@@ -13,6 +13,7 @@ cargo run --release -- full --path /tmp/shot.png
 cargo run --release -- screen --screen 0 --path /tmp/shot.png
 cargo run --release -- region --region 10,20,300,200 --path /tmp/shot.png
 cargo run --release -- gui --path /tmp/shot.png   # select + annotate (Esc cancels)
+cargo run --release -- daemon                     # resident: XFixes clipboard history
 ```
 
 Annotation keys: `p` pencil, `l` line, `a` arrow, `r` rect, `e` ellipse,
@@ -33,3 +34,10 @@ system font (DejaVu Sans / Noto).
 | `gui` selection overlay PSS | 9.7 MB | 24.9 MB |
 | `gui` annotate phase RSS | 16.3 MB | 67.8 MB |
 | `gui` annotate phase PSS | 14.3 MB | 24.9 MB |
+
+## M3-a: clipboard history daemon
+
+`snaprack-lite daemon` watches the CLIPBOARD selection with XFixes
+selection-notify events (event-driven, no polling) and stores text and
+image/png entries under `<data>/snaprack/snaprack/rack/clipboard/`
+(`<id>.txt` / `<id>.png`). Measured: RSS 2.8 MB, PSS 0.87 MB idle.
