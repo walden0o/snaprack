@@ -43,6 +43,14 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => fail(&err),
         },
+        Some("__mock-global-shortcuts") => match portal::run_mock_global_shortcuts() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => fail(&err),
+        },
+        Some("portal-shortcut") => match portal_shortcut_cmd(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => fail(&err),
+        },
         Some("daemon") => match daemon::run_daemon() {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => fail(&err),
@@ -97,6 +105,7 @@ usage:
   snaprack-lite daemon                         run the background daemon (clipboard history)
   snaprack-lite config                         open the settings window
   snaprack-lite portal-screenshot [--path FILE]  Wayland: capture via xdg-desktop-portal
+  snaprack-lite portal-shortcut [ID [DESC]]      Wayland: global shortcut via xdg-desktop-portal
   snaprack-lite --version
 "
     );
@@ -463,4 +472,14 @@ fn portal_cmd(args: &[String]) -> Result<String, String> {
         copy_file_to_clipboard(&out);
     }
     Ok(out)
+}
+
+fn portal_shortcut_cmd(args: &[String]) -> Result<(), String> {
+    let id = args.first().cloned().unwrap_or_else(|| "snaprack-capture".to_string());
+    let desc = args.get(1).cloned().unwrap_or_else(|| "Take a screenshot".to_string());
+    portal::global_shortcut_loop(&id, &desc, || {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).arg("gui").spawn();
+        }
+    })
 }

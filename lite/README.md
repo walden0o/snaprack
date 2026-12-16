@@ -82,3 +82,7 @@ The tray menu now offers Capture / Settings / Quit.
 `org.freedesktop.portal.Screenshot.Screenshot` over D-Bus (zbus), pre-subscribes
 to the predicted Request path (handle_token) and reads `results["uri"]`.
 `__mock-portal` is a tiny mock Screenshot service used by e2e.
+
+`snaprack-lite portal-shortcut [ID [DESC]]` creates a GlobalShortcuts portal
+session, binds the shortcut and spawns `gui` on the Activated signal.
+`__mock-global-shortcuts` is the matching test service.

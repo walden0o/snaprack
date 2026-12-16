@@ -402,6 +402,23 @@ def test_portal(env, tmp):
     check("portal screenshot via mock portal", ok, r.stderr.strip()[:80])
     mp.terminate()
 
+    # GlobalShortcuts portal (Wayland global hotkey) via the mock
+    mg = subprocess.Popen([env.binary, "__mock-global-shortcuts"], env=env.env,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.8)
+    ps = subprocess.Popen([env.binary, "portal-shortcut", "test-capture"], env=env.env,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2.0)
+    kids = children(ps.pid)
+    check("portal global shortcut activates gui", len(kids) > 0, str(len(kids)))
+    for k in kids:
+        try:
+            os.kill(k, 15)
+        except OSError:
+            pass
+    ps.terminate()
+    mg.terminate()
+
 
 def test_settings(env, tmp):
     if not HAVE_XLIB:
