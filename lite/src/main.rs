@@ -13,6 +13,8 @@ use x11rb::protocol::randr::ConnectionExt as RandrConnectionExt;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, ImageFormat, Screen};
 use x11rb::rust_connection::RustConnection;
 
+mod overlay;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> ExitCode {
@@ -36,6 +38,11 @@ fn main() -> ExitCode {
         },
         Some("region") => match capture_region_cmd(&args[1..]) {
             Ok(path) => done(&path),
+            Err(err) => fail(&err),
+        },
+        Some("gui") => match capture_gui(&args[1..]) {
+            Ok(Some(path)) => done(&path),
+            Ok(None) => ExitCode::SUCCESS,
             Err(err) => fail(&err),
         },
         _ => {
@@ -63,6 +70,7 @@ usage:
   snaprack-lite full [--path FILE]              capture the whole desktop
   snaprack-lite screen [--screen N] [--path FILE]
   snaprack-lite region --region X,Y,W,H|WxH+X+Y [--path FILE]
+  snaprack-lite gui [--path FILE]              select a region interactively
   snaprack-lite --version
 "
     );
@@ -318,5 +326,28 @@ mod tests {
     fn rejects_bad_region() {
         assert!(parse_region("nope").is_err());
         assert!(parse_region("1,2,3").is_err());
+    }
+}
+
+fn capture_gui(args: &[String]) -> Result<Option<String>, String> {
+    let (conn, screen, _ms) = connect_with_monitors()?;
+    let width = screen.width_in_pixels;
+    let height = screen.height_in_pixels;
+    let orig = grab(&conn, 0, 0, width, height)?;
+    match overlay::select_region(&conn, &screen, &orig, width, height)? {
+        None => Ok(None),
+        Some(sel) => {
+            let path = arg_value(args, &["--path", "-p"])
+                .map(String::from)
+                .unwrap_or_else(|| default_path("gui"));
+            let stride = width as usize * 4;
+            let mut rgba = Vec::with_capacity(sel.w as usize * sel.h as usize * 4);
+            for y in 0..sel.h as usize {
+                let row = (sel.y as usize + y) * stride + sel.x as usize * 4;
+                rgba.extend_from_slice(&orig[row..row + sel.w as usize * 4]);
+            }
+            save_png(&path, sel.w, sel.h, &rgba)?;
+            Ok(Some(path))
+        }
     }
 }
