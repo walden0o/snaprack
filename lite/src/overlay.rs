@@ -9,7 +9,8 @@ use std::sync::OnceLock;
 
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
-    ConnectionExt, CreateWindowAux, EventMask, GrabMode, ImageFormat, Screen, WindowClass,
+    ChangeGCAux, ConnectionExt, CreateWindowAux, EventMask, GrabMode, ImageFormat, Screen,
+    WindowClass,
 };
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
@@ -300,6 +301,12 @@ pub fn annotate(
     .map_err(|e| format!("create_window: {e}"))?;
     conn.create_gc(gc, win, &Default::default())
         .map_err(|e| format!("create_gc: {e}"))?;
+    // Core "fixed" font for the hint strip: the server renders it, so no
+    // font rasteriser is loaded until the text tool is actually used.
+    let font = conn.generate_id().map_err(|e| format!("id: {e}"))?;
+    conn.open_font(font, b"fixed")
+        .map_err(|e| format!("open_font: {e}"))?;
+    conn.change_gc(gc, &ChangeGCAux::new().font(font)).ok();
     conn.map_window(win).map_err(|e| format!("map: {e}"))?;
     conn.grab_pointer(
         false,
@@ -318,7 +325,6 @@ pub fn annotate(
 
     let w = width as usize;
     let h = height as usize;
-    let mut preview = vec![0u8; canvas.len()];
     let mut frame = vec![0u8; canvas.len()];
     let mut undo: Vec<Undo> = Vec::new();
     let mut tool = Tool::Pencil;
@@ -340,45 +346,47 @@ pub fn annotate(
     let mut text_edit: Option<TextEdit> = None;
     let mut counter_next: i32 = 1;
 
-    let paint = |tool: Tool, canvas: &Vec<u8>, preview: &mut Vec<u8>, frame: &mut Vec<u8>,
+    // Preview is drawn straight onto the frame (BGRX) instead of a second
+    // full-screen copy: that keeps the overlay ~4.6 MB smaller.
+    let paint = |tool: Tool, canvas: &Vec<u8>, frame: &mut Vec<u8>,
                   dragging: bool, drag_start: (i32, i32), cur: (i32, i32), stroke: &Vec<(i32, i32)>,
                   text_edit: Option<&TextEdit>, color: [u8; 4], thickness: i32| {
-        let use_preview = dragging || text_edit.is_some();
-        if use_preview {
-            preview.copy_from_slice(canvas);
-            if dragging {
-                match tool {
-                    Tool::Pencil => {
-                        for i in 1..stroke.len() {
-                            draw_line(preview, w, h, stroke[i - 1], stroke[i], color, thickness);
-                        }
+        render(frame, canvas, w, h, sel);
+        let bc = [color[2], color[1], color[0], 255];
+        if dragging {
+            match tool {
+                Tool::Pencil => {
+                    for i in 1..stroke.len() {
+                        draw_line(frame, w, h, stroke[i - 1], stroke[i], bc, thickness);
                     }
-                    Tool::Line => draw_line(preview, w, h, drag_start, cur, color, thickness),
-                    Tool::Arrow => draw_arrow(preview, w, h, drag_start, cur, color, thickness),
-                    Tool::Rect => draw_rect(preview, w, h, drag_start, cur, color, thickness),
-                    Tool::Ellipse => draw_ellipse(preview, w, h, drag_start, cur, color, thickness),
-                    Tool::Pixelate => draw_pixelate(preview, w, h, drag_start, cur),
-                    Tool::Invert => draw_invert(preview, w, h, drag_start, cur),
-                    _ => {}
                 }
-            }
-            if let Some(te) = text_edit {
-                draw_text(preview, w, h, te.x, te.y, &te.text, TEXT_SIZE, color);
+                Tool::Line => draw_line(frame, w, h, drag_start, cur, bc, thickness),
+                Tool::Arrow => draw_arrow(frame, w, h, drag_start, cur, bc, thickness),
+                Tool::Rect => draw_rect(frame, w, h, drag_start, cur, bc, thickness),
+                Tool::Ellipse => draw_ellipse(frame, w, h, drag_start, cur, bc, thickness),
+                Tool::Pixelate => draw_pixelate(frame, w, h, drag_start, cur),
+                Tool::Invert => draw_invert(frame, w, h, drag_start, cur),
+                _ => {}
             }
         }
-        render(frame, if use_preview { preview } else { canvas }, w, h, sel);
-        draw_toolbar(frame, w, h, tool);
+        if let Some(te) = text_edit {
+            draw_text(frame, w, h, te.x, te.y, &te.text, TEXT_SIZE, bc);
+        }
+        if dragging || text_edit.is_some() {
+            draw_border(frame, w, h, sel);
+        }
+        draw_toolbar(frame, w, h);
     };
 
-    paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
-    put(conn, win, gc, screen.root_depth, width, height, &frame);
+    paint(tool, &canvas, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
+    put(conn, win, gc, screen.root_depth, width, height, &frame, tool);
 
     loop {
         let ev = conn.wait_for_event().map_err(|e| format!("wait_for_event: {e}"))?;
         match ev {
             Event::Expose(_) => {
-                paint(tool, &canvas, &mut preview, &mut frame, dragging, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
-                put(conn, win, gc, screen.root_depth, width, height, &frame);
+                paint(tool, &canvas, &mut frame, dragging, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
+                put(conn, win, gc, screen.root_depth, width, height, &frame, tool);
             }
             Event::ButtonPress(bp) if bp.detail == 1 => {
                 let (px, py) = (bp.event_x as i32, bp.event_y as i32);
@@ -400,8 +408,8 @@ pub fn annotate(
                     stroke.clear();
                     stroke.push(drag_start);
                 }
-                paint(tool, &canvas, &mut preview, &mut frame, dragging, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
-                put(conn, win, gc, screen.root_depth, width, height, &frame);
+                paint(tool, &canvas, &mut frame, dragging, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
+                put(conn, win, gc, screen.root_depth, width, height, &frame, tool);
             }
             Event::MotionNotify(m) => {
                 if dragging {
@@ -409,8 +417,8 @@ pub fn annotate(
                     if tool == Tool::Pencil {
                         stroke.push(cur);
                     }
-                    paint(tool, &canvas, &mut preview, &mut frame, dragging, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
-                    put(conn, win, gc, screen.root_depth, width, height, &frame);
+                    paint(tool, &canvas, &mut frame, dragging, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
+                    put(conn, win, gc, screen.root_depth, width, height, &frame, tool);
                 }
             }
             Event::ButtonRelease(br) if br.detail == 1 && dragging => {
@@ -444,8 +452,8 @@ pub fn annotate(
                     }
                     undo.push(Undo { x: bx as u32, y: by as u32, w: bw as u32, h: bh as u32, data: prev });
                 }
-                paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
-                put(conn, win, gc, screen.root_depth, width, height, &frame);
+                paint(tool, &canvas, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
+                put(conn, win, gc, screen.root_depth, width, height, &frame, tool);
             }
             Event::KeyPress(kp) => {
                 if text_edit.is_some() {
@@ -469,8 +477,8 @@ pub fn annotate(
                     } else if let Some(c) = key_printable(conn, kp.detail, kp.state) {
                         if let Some(te) = text_edit.as_mut() { te.text.push(c); }
                     }
-                    paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
-                    put(conn, win, gc, screen.root_depth, width, height, &frame);
+                    paint(tool, &canvas, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
+                    put(conn, win, gc, screen.root_depth, width, height, &frame, tool);
                     continue;
                 }
                 if let Some(c) = key_char(conn, kp.detail) {
@@ -497,8 +505,8 @@ pub fn annotate(
                             if kp.state.contains(x11rb::protocol::xproto::KeyButMask::CONTROL) {
                                 if let Some(u) = undo.pop() {
                                     put_region(&mut canvas, w, u.x as usize, u.y as usize, u.w as usize, u.h as usize, &u.data);
-                                    paint(tool, &canvas, &mut preview, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
-                                    put(conn, win, gc, screen.root_depth, width, height, &frame);
+                                    paint(tool, &canvas, &mut frame, false, drag_start, cur, &stroke, text_edit.as_ref(), color, thickness);
+                                    put(conn, win, gc, screen.root_depth, width, height, &frame, tool);
                                 }
                             }
                         }
@@ -527,8 +535,25 @@ fn cleanup(conn: &RustConnection, win: u32) {
     conn.flush().ok();
 }
 
-fn put(conn: &RustConnection, win: u32, gc: u32, depth: u8, width: u16, height: u16, frame: &[u8]) {
+fn put(
+    conn: &RustConnection,
+    win: u32,
+    gc: u32,
+    depth: u8,
+    width: u16,
+    height: u16,
+    frame: &[u8],
+    tool: Tool,
+) {
     conn.put_image(ImageFormat::Z_PIXMAP, win, gc, width, height, 0, 0, 0, depth, frame).ok();
+    let text = format!(
+        "tool: {}   p pen  l line  a arrow  r rect  e ellipse  b pixel  i invert  t text  n counter   1-6 color  [ ] size  Ctrl+Z undo  Ctrl+C copy  Enter save  Esc cancel",
+        tool_label(tool)
+    );
+    let max_chars = ((width as usize).saturating_sub(32)) / 6;
+    let text: String = text.chars().take(max_chars).collect();
+    conn.change_gc(gc, &ChangeGCAux::new().foreground(0xdedede)).ok();
+    conn.image_text8(win, gc, 12, 24, text.as_bytes()).ok();
     conn.flush().ok();
 }
 
@@ -576,6 +601,10 @@ fn render(frame: &mut [u8], src: &[u8], w: usize, h: usize, sel: Selection) {
             frame[i + 3] = 0;
         }
     }
+    draw_border(frame, w, h, sel);
+}
+
+fn draw_border(frame: &mut [u8], w: usize, h: usize, sel: Selection) {
     let x0 = sel.x as i32;
     let y0 = sel.y as i32;
     let x1 = (x0 + sel.w as i32).min(w as i32);
@@ -840,24 +869,22 @@ fn draw_counter(buf: &mut [u8], w: usize, h: usize, cx: i32, cy: i32, n: i32, co
 }
 
 
-fn draw_toolbar(frame: &mut [u8], w: usize, h: usize, tool: Tool) {
-    // A one-line hint strip at the top-left of the display: the "toolbar" is
-    // text-only for now (keyboard driven), so no widget layer is needed.
-    let text = "p pen  l line  a arrow  r rect  e ellipse  b pixel  i invert  t text  n counter  1-6 color  [ ] size  Ctrl+Z undo  Ctrl+C copy  Enter save  Esc cancel";
-    let size = 14.0f32;
-    let (_, _, tw, th) = text_bbox(0, 0, text, size);
-    let x0 = 8i32;
-    let y0 = 8i32;
-    let x1 = (x0 + tw + 16).min(w as i32);
-    let y1 = (y0 + th + 8).min(h as i32);
+fn draw_toolbar(frame: &mut [u8], w: usize, _h: usize) {
+    // Background strip only; the text is drawn with the X11 core font by
+    // `put()` so the daemon/overlay needs no font rasteriser for it.
+    let x0 = 8usize;
+    let y0 = 8usize;
+    let x1 = (w - 8).min(w);
+    let y1 = 30usize;
     for y in y0..y1 {
         for x in x0..x1 {
-            let i = (y as usize * w + x as usize) * 4;
-            frame[i] = 30; frame[i + 1] = 30; frame[i + 2] = 30; frame[i + 3] = 0;
+            let i = (y * w + x) * 4;
+            frame[i] = 30;
+            frame[i + 1] = 30;
+            frame[i + 2] = 30;
+            frame[i + 3] = 0;
         }
     }
-    let label = format!("[{}]  {}", tool_label(tool), text);
-    draw_text(frame, w, h, x0 + 8, y0 + 4, &label, size, [230, 230, 230, 255]);
 }
 
 fn tool_label(t: Tool) -> &'static str {

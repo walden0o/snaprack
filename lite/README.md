@@ -32,8 +32,8 @@ system font (DejaVu Sans / Noto).
 | `full` capture peak PSS | 6.5 MB | 24.9 MB |
 | `gui` selection overlay RSS | 11.4 MB | 67.8 MB |
 | `gui` selection overlay PSS | 9.7 MB | 24.9 MB |
-| `gui` annotate phase RSS | 16.3 MB | 67.8 MB |
-| `gui` annotate phase PSS | 14.3 MB | 24.9 MB |
+| `gui` annotate phase RSS | 12.0 MB | 67.8 MB |
+| `gui` annotate phase PSS | 10.0 MB | 24.9 MB |
 
 ## M3-a: clipboard history daemon
 
