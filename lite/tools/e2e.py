@@ -382,6 +382,27 @@ def test_hotkey(env, tmp):
     log.close()
 
 
+def test_portal(env, tmp):
+    """Wayland path: drive a mock xdg-desktop-portal over the private bus."""
+    if not env.dbus:
+        return
+    shot = os.path.join(tmp, "portal-src.png")
+    env.run(["full", "--path", shot], capture_output=True)
+    if not os.path.exists(shot):
+        check("portal screenshot (skipped: no source png)", True)
+        return
+    menv = dict(env.env)
+    menv["MOCK_PORTAL_FILE"] = shot
+    mp = subprocess.Popen([env.binary, "__mock-portal"], env=menv,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.8)
+    out = os.path.join(tmp, "portal-out.png")
+    r = env.run(["portal-screenshot", "--path", out], capture_output=True, text=True, timeout=15)
+    ok = r.returncode == 0 and os.path.exists(out) and png_size(out) == (1280, 900)
+    check("portal screenshot via mock portal", ok, r.stderr.strip()[:80])
+    mp.terminate()
+
+
 def test_settings(env, tmp):
     if not HAVE_XLIB:
         return
@@ -425,6 +446,7 @@ def main():
         test_settings(env, tmp)
         test_daemon(env, tmp)
         test_hotkey(env, tmp)
+        test_portal(env, tmp)
     finally:
         env.stop()
         shutil.rmtree(tmp, ignore_errors=True)

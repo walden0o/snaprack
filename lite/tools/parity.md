@@ -27,7 +27,7 @@ Status of the no-Qt build against the Qt build. Updated as milestones land.
 | Global hotkey | yes (desktop env driven) | **yes (tested)** | XGrabKey from `[Shortcuts]` |
 | Settings window | yes | **partial (tested)** | 4 boolean toggles |
 | Single instance / D-Bus control | yes | no | |
-| Wayland | yes (portal) | no | |
+| Wayland | yes (portal) | **partial: portal screenshot** | `snaprack-lite portal-screenshot` via xdg-desktop-portal.Screenshot (zbus); verified against a mock portal |
 | macOS / Windows | yes | no | |
 | Config file compatibility | yes | **yes** | same `snaprack.ini`, in-place edits |
 | Storage layout compatibility | yes | **yes** | `rack/screenshots`, `rack/clipboard` |

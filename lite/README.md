@@ -75,3 +75,10 @@ object at `/MenuBar` offers Capture and Quit. Measured: daemon RSS 4.1 MB, idle 
 preserved). Measured: RSS 4.7 MB / PSS 2.7 MB.
 
 The tray menu now offers Capture / Settings / Quit.
+
+## M5-c: Wayland portal screenshot
+
+`snaprack-lite portal-screenshot [--path FILE]` calls
+`org.freedesktop.portal.Screenshot.Screenshot` over D-Bus (zbus), pre-subscribes
+to the predicted Request path (handle_token) and reads `results["uri"]`.
+`__mock-portal` is a tiny mock Screenshot service used by e2e.

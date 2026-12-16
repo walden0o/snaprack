@@ -17,6 +17,7 @@ mod config;
 mod daemon;
 mod hotkey;
 mod overlay;
+mod portal;
 mod rack;
 mod settings;
 mod tray;
@@ -31,6 +32,14 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("config") => match settings::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => fail(&err),
+        },
+        Some("portal-screenshot") => match portal_cmd(&args[1..]) {
+            Ok(path) => done(&path),
+            Err(err) => fail(&err),
+        },
+        Some("__mock-portal") => match portal::run_mock_portal() {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => fail(&err),
         },
@@ -87,6 +96,7 @@ usage:
   snaprack-lite gui [--path FILE]              select a region interactively
   snaprack-lite daemon                         run the background daemon (clipboard history)
   snaprack-lite config                         open the settings window
+  snaprack-lite portal-screenshot [--path FILE]  Wayland: capture via xdg-desktop-portal
   snaprack-lite --version
 "
     );
@@ -442,4 +452,15 @@ fn capture_gui(args: &[String]) -> Result<Option<String>, String> {
         copy_file_to_clipboard(&path);
     }
     Ok(Some(path))
+}
+
+fn portal_cmd(args: &[String]) -> Result<String, String> {
+    let o = parse_opts(args)?;
+    let shot = portal::screenshot()?;
+    let out = resolve_path(o.path.as_deref(), "portal");
+    std::fs::copy(&shot, &out).map_err(|e| format!("copy {shot} -> {out}: {e}"))?;
+    if o.clipboard {
+        copy_file_to_clipboard(&out);
+    }
+    Ok(out)
 }
