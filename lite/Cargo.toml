@@ -13,6 +13,7 @@ path = "src/main.rs"
 x11rb = { version = "0.13", features = ["randr", "xfixes", "xinput"] }
 png = "0.17"
 fontdue = "0.8"
+zbus = "3"
 
 [profile.release]
 opt-level = "z"

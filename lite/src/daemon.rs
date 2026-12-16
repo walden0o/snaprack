@@ -105,6 +105,8 @@ pub fn run_daemon() -> Result<(), String> {
         }
     }
 
+    crate::tray::spawn();
+
     eprintln!("snaprack-lite daemon: watching CLIPBOARD");
     let prop = intern(&conn, b"_SNAPRACK_CLIP")?;
     let targets_atom = intern(&conn, b"TARGETS")?;

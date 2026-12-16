@@ -1,0 +1,115 @@
+// M3-b: StatusNotifierItem tray icon over D-Bus (zbus), no toolkit.
+//
+// Registers org.kde.StatusNotifierItem-<pid>-1 and tells the
+// StatusNotifierWatcher about it. The thread keeps the blocking zbus
+// connection alive for the daemon's lifetime.
+
+use std::thread;
+use std::time::Duration;
+
+use zbus::blocking::{Connection, Proxy};
+use zbus::dbus_interface;
+use zbus::zvariant::ObjectPath;
+
+pub fn spawn() {
+    thread::spawn(|| {
+        if let Err(err) = run() {
+            eprintln!("tray: {err}");
+        }
+    });
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let pid = std::process::id();
+    let service = format!("org.kde.StatusNotifierItem-{pid}-1");
+    let conn = Connection::session()?;
+    conn.request_name(service.as_str())?;
+    conn.object_server()
+        .at("/StatusNotifierItem", TrayItem)?;
+    eprintln!("tray: registered {service}");
+
+    let watcher = Proxy::new(
+        &conn,
+        "org.kde.StatusNotifierWatcher",
+        "/StatusNotifierWatcher",
+        "org.kde.StatusNotifierWatcher",
+    );
+    match watcher {
+        Ok(w) => {
+            let r: zbus::Result<()> = w.call("RegisterStatusNotifierItem", &service.as_str());
+            if let Err(err) = r {
+                eprintln!("tray: watcher registration failed: {err}");
+            } else {
+                eprintln!("tray: registered with the watcher");
+            }
+        }
+        Err(err) => eprintln!("tray: no watcher: {err}"),
+    }
+
+    loop {
+        thread::sleep(Duration::from_secs(3600));
+    }
+}
+
+fn spawn_gui() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg("gui").spawn();
+    }
+}
+
+struct TrayItem;
+
+#[dbus_interface(name = "org.kde.StatusNotifierItem")]
+impl TrayItem {
+    #[dbus_interface(property)]
+    fn category(&self) -> &str {
+        "ApplicationStatus"
+    }
+
+    #[dbus_interface(property)]
+    fn id(&self) -> &str {
+        "snaprack-lite"
+    }
+
+    #[dbus_interface(property)]
+    fn title(&self) -> &str {
+        "SnapRack Lite"
+    }
+
+    #[dbus_interface(property)]
+    fn status(&self) -> &str {
+        "Active"
+    }
+
+    #[dbus_interface(property)]
+    fn icon_name(&self) -> &str {
+        "camera-photo"
+    }
+
+    #[dbus_interface(property)]
+    fn icon_theme_path(&self) -> &str {
+        ""
+    }
+
+    #[dbus_interface(property)]
+    fn item_is_menu(&self) -> bool {
+        false
+    }
+
+    #[dbus_interface(property)]
+    fn menu(&self) -> ObjectPath<'static> {
+        ObjectPath::from_static_str("/MenuBar").expect("valid path")
+    }
+
+    fn activate(&self, _x: i32, _y: i32) {
+        spawn_gui();
+    }
+
+    fn secondary_activate(&self, _x: i32, _y: i32) {}
+
+    fn context_menu(&self, _x: i32, _y: i32) {
+        spawn_gui();
+    }
+
+    fn scroll(&self, _delta: i32, _orientation: &str) {}
+}

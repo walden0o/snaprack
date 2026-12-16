@@ -18,6 +18,7 @@ mod daemon;
 mod hotkey;
 mod overlay;
 mod rack;
+mod tray;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 

@@ -58,3 +58,10 @@ centre. XInput2 raw-motion events (no polling) feed a hot-zone test; after a
 CLIPBOARD (xclip). Text uses the X11 core "fixed" font so the daemon never
 loads a font rasteriser. `gui` now also appends every capture to
 `rack/screenshots/`. Measured with the rack shown: RSS 3.8 MB / PSS 1.8 MB.
+
+## M3-b: tray icon (StatusNotifierItem)
+
+`daemon` registers `org.kde.StatusNotifierItem-<pid>-1` on the session bus and
+registers with `org.kde.StatusNotifierWatcher`. Left click (Activate) and
+ContextMenu launch `snaprack-lite gui`. Measured: daemon RSS 4.1 MB, idle CPU
+0 ticks over 10 s.
