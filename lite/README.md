@@ -8,7 +8,10 @@ screen capture to PNG).
 
 ```
 cargo build --release
+cargo run --release -- screens           # RandR monitor list + Xft.dpi scale
 cargo run --release -- full --path /tmp/shot.png
+cargo run --release -- screen --screen 0 --path /tmp/shot.png
+cargo run --release -- region --region 10,20,300,200 --path /tmp/shot.png
 ```
 
 ## Measured (first M1 slice, Xvfb 1280x900)
