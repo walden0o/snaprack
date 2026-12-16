@@ -86,3 +86,12 @@ to the predicted Request path (handle_token) and reads `results["uri"]`.
 `snaprack-lite portal-shortcut [ID [DESC]]` creates a GlobalShortcuts portal
 session, binds the shortcut and spawns `gui` on the Activated signal.
 `__mock-global-shortcuts` is the matching test service.
+
+## Packaging / switching the default
+
+`./package.sh [release-binary]` builds `dist/snaprack-lite_<ver>_amd64.deb`
+(~0.8 MB, 2.1 MB installed; deps: libc6 only — no Qt). The Qt build stays as
+the `snaprack` package; the two do not conflict. To make Lite the default,
+install its .deb and point the desktop/global shortcut at `snaprack-lite gui`
+(or remove the Qt package). The .desktop entry and a 128 px icon ship in the
+package.

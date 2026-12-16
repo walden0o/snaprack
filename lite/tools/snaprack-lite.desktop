@@ -1,0 +1,17 @@
+[Desktop Entry]
+Name=SnapRack Lite
+Comment=Lightweight screenshot tool (no Qt)
+Exec=snaprack-lite gui
+Icon=snaprack-lite
+Terminal=false
+Type=Application
+Categories=Graphics;
+Actions=Capture;Configure;
+
+[Desktop Action Capture]
+Name=Take screenshot
+Exec=snaprack-lite gui
+
+[Desktop Action Configure]
+Name=Settings
+Exec=snaprack-lite config
