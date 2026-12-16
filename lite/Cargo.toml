@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 x11rb = { version = "0.13", features = ["randr"] }
 png = "0.17"
+fontdue = "0.8"
 
 [profile.release]
 opt-level = "z"
