@@ -1,0 +1,20 @@
+# SnapRack Lite
+
+No-Qt rewrite of SnapRack. See `docs/RFC/0001-lite-rewrite.md` for the design
+and the footprint budget.
+
+Status: M0 (workspace, measurement harness) and the first slice of M1 (X11
+screen capture to PNG).
+
+```
+cargo build --release
+cargo run --release -- full --path /tmp/shot.png
+```
+
+## Measured (first M1 slice, Xvfb 1280x900)
+
+| | SnapRack Lite | current Qt overlay |
+|---|---:|---:|
+| binary | 0.52 MB | 1.86 MB + Qt |
+| `full` capture peak RSS | 11.0 MB | 67.8 MB |
+| `full` capture peak PSS | 9.4 MB | 24.9 MB |

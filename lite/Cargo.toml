@@ -1,0 +1,21 @@
+[package]
+name = "snaprack-lite"
+version = "0.1.0"
+edition = "2021"
+description = "SnapRack Lite: no-Qt, minimal-footprint screenshot tool"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "snaprack-lite"
+path = "src/main.rs"
+
+[dependencies]
+x11rb = "0.13"
+png = "0.17"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
