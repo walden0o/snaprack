@@ -295,7 +295,7 @@ void GeneralConf::initScrollArea()
       QStringLiteral("#content, #scrollArea { background: %1; border: 0px; }")
         .arg(settingstheme::token(QStringLiteral("pageBg"))));
     m_scrollAreaLayout = new QVBoxLayout(content);
-    m_scrollAreaLayout->setContentsMargins(0, 0, 20, 0);
+    m_scrollAreaLayout->setContentsMargins(0, 8, 20, 8);
 }
 
 void GeneralConf::initShowHelp()
@@ -928,8 +928,9 @@ void GeneralConf::initJpegQuality()
     m_jpegQuality->setToolTip(tr("Quality range of 0-100; Higher number is "
                                  "better quality and larger file size"));
     m_jpegQuality->setValue(quality);
-    tobox->addWidget(m_jpegQuality);
     tobox->addWidget(new QLabel(tr("JPEG Quality")));
+    tobox->addWidget(m_jpegQuality);
+    tobox->addStretch();
 
     addSettingLayout(tobox);
     connect(m_jpegQuality,

@@ -652,6 +652,10 @@ Please solve them manually in the configuration file.</source>
         <source>&lt;b&gt;Configuration file has errors. Resolve them before continuing.&lt;/b&gt;</source>
         <translation>&lt;b&gt;配置文件存在错误。请在继续操作前进行处理。&lt;/b&gt;</translation>
     </message>
+    <message>
+        <source>Modules</source>
+        <translation>模块</translation>
+    </message>
 </context>
 <context>
     <name>Controller</name>
@@ -1416,6 +1420,14 @@ Please solve them manually in the configuration file.</source>
         <translation>先画箭头</translation>
     </message>
     <message>
+        <source>Draw outline around circle counter</source>
+        <translation>在计数圆圈周围绘制描边</translation>
+    </message>
+    <message>
+        <source>Draw a contrasting ring around the counter bubble so it stays visible on any background</source>
+        <translation>在计数气泡周围绘制对比色圆环，使其在任何背景下都清晰可见</translation>
+    </message>
+    <message>
         <location filename="../../src/config/generalconf.cpp" line="872"/>
         <source>Insecure Pixelate</source>
         <translation>不安全的像素化</translation>
@@ -1521,6 +1533,46 @@ Please solve them manually in the configuration file.</source>
     <message>
         <source>Right</source>
         <translation>右侧</translation>
+    </message>
+    <message>
+        <source>Allow multiple snaprack GUI instances simultaneously</source>
+        <translation>允许多个 SnapRack 图形界面实例同时运行</translation>
+    </message>
+    <message>
+        <source>Automatically capture the monitor where the cursor is located instead of showing the monitor selection dialog</source>
+        <translation>自动截取光标所在的显示器，不再弹出显示器选择对话框</translation>
+    </message>
+    <message>
+        <source>Bypass the freedesktop portal and use Qt's native X11 screen capture. Enable this if your portal is broken or slow</source>
+        <translation>绕过 freedesktop portal，使用 Qt 原生 X11 截屏。若 portal 异常或缓慢请开启此项</translation>
+    </message>
+    <message>
+        <source>Capture active monitor in X11 and Windows (skip monitor selection)</source>
+        <translation>在 X11 和 Windows 上截取活动显示器（跳过显示器选择）</translation>
+    </message>
+    <message>
+        <source>Close snaprack when idle</source>
+        <translation>空闲时关闭 SnapRack</translation>
+    </message>
+    <message>
+        <source>Startup &amp;&amp; system</source>
+        <translation>启动与系统</translation>
+    </message>
+    <message>
+        <source>This allows you to take screenshots of SnapRack itself for example</source>
+        <translation>例如，这可以让你截取 SnapRack 自身的界面</translation>
+    </message>
+    <message>
+        <source>Use legacy X11 screenshot method</source>
+        <translation>使用传统 X11 截屏方式</translation>
+    </message>
+    <message>
+        <source>Use macOS native fullscreen mode for the capture overlay. When disabled (default), the overlay uses a frameless window instead</source>
+        <translation>截图浮层使用 macOS 原生全屏模式。关闭（默认）时浮层使用无边框窗口</translation>
+    </message>
+    <message>
+        <source>Use native fullscreen for capture overlay</source>
+        <translation>截图浮层使用原生全屏</translation>
     </message>
 </context>
 <context>
