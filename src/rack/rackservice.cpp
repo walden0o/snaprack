@@ -10,7 +10,9 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QImageReader>
 #include <QMimeData>
+#include <QPair>
 #include <QSet>
 #include <QSettings>
 #include <QTimer>
@@ -80,7 +82,7 @@ void migrateLegacyRackStorage()
     }
 }
 
-void persistModel(const RackContentModel& model,
+void persistModel(RackContentModel& model,
                   const QString& name,
                   const QSet<QString>& staleIds)
 {
@@ -93,20 +95,33 @@ void persistModel(const RackContentModel& model,
                                                QStringLiteral("*.txt"),
                                                QStringLiteral("*.meta") },
                                              QDir::Files)) {
-        const QString id = file.left(file.lastIndexOf(u'.'));
+        // A preview is named <id>.thumb.png; strip the whole suffix so it is
+        // still attributed to its entry.
+        const QString id =
+          file.endsWith(QStringLiteral(".thumb.png"))
+            ? file.left(file.size() - QStringLiteral(".thumb.png").size())
+            : file.left(file.lastIndexOf(u'.'));
         if (!live.contains(id)) {
             dir.remove(file);
         }
     }
     const auto ownerOnly = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+    // Entries whose payload is on disk after this pass; their decoded full
+    // image is dropped afterwards (restored entries were never decoded in
+    // full in the first place).
+    QVector<QPair<QString, QString>> persisted;
     for (const auto& entry : model.entries()) {
-        const QString payloadPath = dir.filePath(
-          entry.id + (entry.image.isNull() ? QStringLiteral(".txt")
-                                           : QStringLiteral(".png")));
+        const bool imageEntry = entry.isImage();
+        const QString payloadPath =
+          dir.filePath(entry.id + (imageEntry ? QStringLiteral(".png")
+                                              : QStringLiteral(".txt")));
         bool payloadOk = QFile::exists(payloadPath);
         if (!payloadOk) {
-            if (!entry.image.isNull()) {
-                payloadOk = entry.image.save(payloadPath, "PNG");
+            if (imageEntry) {
+                // Only entries added since the last save carry the full image
+                // still decoded; the PNG on disk is what everything else reads.
+                payloadOk = !entry.fullImage.isNull() &&
+                            entry.fullImage.save(payloadPath, "PNG");
             } else {
                 QFile file(payloadPath);
                 const QByteArray utf8 = entry.text.toUtf8();
@@ -123,6 +138,17 @@ void persistModel(const RackContentModel& model,
         }
         if (!payloadOk) {
             continue;
+        }
+        persisted.append({ entry.id, imageEntry ? payloadPath : QString() });
+        // Store the small preview next to the payload: restoring the history
+        // then decodes thumbnails only instead of every full screenshot.
+        if (imageEntry && !entry.preview.isNull()) {
+            const QString thumbPath =
+              dir.filePath(entry.id + QStringLiteral(".thumb.png"));
+            if ((staleIds.contains(entry.id) || !QFile::exists(thumbPath)) &&
+                entry.preview.save(thumbPath, "PNG")) {
+                QFile::setPermissions(thumbPath, ownerOnly);
+            }
         }
         const QString metaPath =
           dir.filePath(entry.id + QStringLiteral(".meta"));
@@ -142,8 +168,17 @@ void persistModel(const RackContentModel& model,
                       entry.createdUtc.toString(Qt::ISODateWithMs));
         meta.setValue(QStringLiteral("digest"),
                       QString::fromLatin1(entry.digest.toHex()));
+        if (imageEntry && entry.imageSize.isValid()) {
+            meta.setValue(QStringLiteral("imageWidth"),
+                          entry.imageSize.width());
+            meta.setValue(QStringLiteral("imageHeight"),
+                          entry.imageSize.height());
+        }
         meta.sync();
         QFile::setPermissions(metaPath, ownerOnly);
+    }
+    for (const auto& done : persisted) {
+        model.markPersisted(done.first, done.second);
     }
 }
 
@@ -168,7 +203,57 @@ QVector<RackEntry> loadEntries(const QString& name)
         const QString pngPath = dir.filePath(id + QStringLiteral(".png"));
         const QString txtPath = dir.filePath(id + QStringLiteral(".txt"));
         if (QFile::exists(pngPath)) {
-            entry.image = QImage(pngPath);
+            // Restoring must not decode every full-resolution screenshot:
+            // prefer the stored preview (and the original size from the
+            // sidecar) and fall back to decoding the original once, which
+            // also writes a preview for the next start.
+            QSize dims;
+            if (meta.contains(QStringLiteral("imageWidth")) &&
+                meta.contains(QStringLiteral("imageHeight"))) {
+                dims = QSize(meta.value(QStringLiteral("imageWidth")).toInt(),
+                             meta.value(QStringLiteral("imageHeight")).toInt());
+            }
+            const QString thumbPath =
+              dir.filePath(id + QStringLiteral(".thumb.png"));
+            if (QFile::exists(thumbPath)) {
+                entry.preview = QPixmap(thumbPath);
+            }
+            if (entry.preview.isNull()) {
+                const QImage full(pngPath);
+                if (full.isNull()) {
+                    // Unreadable payload: fall through so the entry is dropped.
+                } else {
+                    if (!dims.isValid()) {
+                        dims = full.size();
+                    }
+                    entry.preview =
+                      QPixmap::fromImage(full.scaled(RackPreviewWidth,
+                                                     RackPreviewHeight,
+                                                     Qt::KeepAspectRatio,
+                                                     Qt::SmoothTransformation));
+                    if (!entry.preview.isNull()) {
+                        const auto ownerOnly =
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+                        if (entry.preview.save(thumbPath, "PNG")) {
+                            QFile::setPermissions(thumbPath, ownerOnly);
+                        }
+                    }
+                }
+            }
+            if (!entry.preview.isNull()) {
+                if (!dims.isValid()) {
+                    QImageReader reader(pngPath);
+                    dims = reader.size();
+                }
+                entry.imageSize = dims;
+                entry.imagePath = pngPath;
+                if (!meta.contains(QStringLiteral("imageWidth")) &&
+                    dims.isValid()) {
+                    meta.setValue(QStringLiteral("imageWidth"), dims.width());
+                    meta.setValue(QStringLiteral("imageHeight"), dims.height());
+                    meta.sync();
+                }
+            }
         } else if (QFile::exists(txtPath)) {
             QFile file(txtPath);
             if (file.open(QIODevice::ReadOnly)) {
@@ -176,7 +261,7 @@ QVector<RackEntry> loadEntries(const QString& name)
             }
         }
         if (entry.createdUtc.isValid() &&
-            (!entry.image.isNull() || !entry.text.isEmpty())) {
+            (entry.isImage() || !entry.text.isEmpty())) {
             loaded.append(entry);
         } else {
             // Meta without a readable payload is unrecoverable; drop it so
@@ -363,10 +448,10 @@ void RackService::copyToClipboard(const RackEntry& entry)
     QClipboard* clipboard = QGuiApplication::clipboard();
     setClipboardBlocked(true);
     auto* mime = new QMimeData;
-    if (entry.image.isNull()) {
+    if (!entry.isImage()) {
         mime->setText(entry.text);
     } else {
-        mime->setImageData(entry.image);
+        mime->setImageData(entry.loadFullImage());
     }
     clipboard->setMimeData(mime);
     // dataChanged is delivered asynchronously on Windows and macOS: lifting

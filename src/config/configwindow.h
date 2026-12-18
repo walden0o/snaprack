@@ -3,15 +3,13 @@
 
 #pragma once
 
+#include <QVector>
 #include <QWidget>
+#include <functional>
 
-class FileNameEditor;
-class ShortcutsWidget;
-class GeneralConf;
-class ModulesPage;
 class QFileSystemWatcher;
-class VisualsEditor;
 class QListWidget;
+class QScrollArea;
 class QStackedWidget;
 class QIcon;
 class QShowEvent;
@@ -35,28 +33,27 @@ protected:
     void showEvent(QShowEvent* event) override;
 
 private:
+    // A sidebar page. Its contents are created on first visit: building all
+    // five pages (color wheels, shortcut table, every settings row) up front
+    // cost tens of MB and delayed opening for pages the user never looked at.
+    struct Page
+    {
+        QWidget* tab = nullptr;
+        QScrollArea* scroll = nullptr;
+        QWidget* content = nullptr;
+        std::function<QWidget*()> build;
+        std::function<void(QWidget*)> update;
+    };
+
     QListWidget* m_navList;
     QStackedWidget* m_stack;
+    QVector<Page> m_pages;
 
-    FileNameEditor* m_filenameEditor;
-    QWidget* m_filenameEditorTab;
-
-    ShortcutsWidget* m_shortcuts;
-    QWidget* m_shortcutsTab;
-
-    GeneralConf* m_generalConfig;
-    QWidget* m_generalConfigTab;
-
-    VisualsEditor* m_visuals;
-    QWidget* m_visualsTab;
-
-    ModulesPage* m_modulesPage = nullptr;
-    QWidget* m_modulesTab;
-
-    void addPage(QWidget* widget,
+    void addPage(std::function<QWidget*()> build,
+                 std::function<void(QWidget*)> update,
                  const QIcon& icon,
-                 const QString& title,
-                 QWidget*& tabOut);
+                 const QString& title);
+    void ensurePageBuilt(int row);
     // Gives the sidebar rows their final box. QListWidgetItem::sizeHint()
     // still reports its (-1, -1) placeholder right after insertion, and Qt
     // throws away a size hint whose width is invalid: the row then keeps the

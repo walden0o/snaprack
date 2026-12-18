@@ -22,6 +22,33 @@
 #include <QSettings>
 #include <QSizePolicy>
 #include <QSpinBox>
+
+namespace {
+// Spin boxes in a scrollable settings page must not swallow the wheel:
+// scrolling the page with the cursor over a focused box otherwise edits
+// the value behind the user's back. Arrows and typing still work.
+class WheelBlocker : public QObject
+{
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject* obj, QEvent* event) override
+    {
+        if (event->type() == QEvent::Wheel) {
+            return true;
+        }
+        return QObject::eventFilter(obj, event);
+    }
+};
+
+void tameSpinBox(QSpinBox* box)
+{
+    box->installEventFilter(new WheelBlocker(box));
+    box->setMinimumWidth(72);
+    box->setAlignment(Qt::AlignCenter);
+}
+} // namespace
 #include <QStandardPaths>
 #include <QStringDecoder>
 #include <QVBoxLayout>
@@ -295,7 +322,7 @@ void GeneralConf::initScrollArea()
       QStringLiteral("#content, #scrollArea { background: %1; border: 0px; }")
         .arg(settingstheme::token(QStringLiteral("pageBg"))));
     m_scrollAreaLayout = new QVBoxLayout(content);
-    m_scrollAreaLayout->setContentsMargins(0, 0, 20, 0);
+    m_scrollAreaLayout->setContentsMargins(0, 8, 20, 8);
 }
 
 void GeneralConf::initShowHelp()
@@ -616,6 +643,8 @@ void GeneralConf::initUploadHistoryMax()
 
     m_uploadHistoryMax = new QSpinBox(this);
     m_uploadHistoryMax->setMaximum(50);
+    tameSpinBox(m_uploadHistoryMax);
+    m_uploadHistoryMax->setMaximumWidth(120);
     connect(m_uploadHistoryMax,
             static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged),
             this,
@@ -661,6 +690,8 @@ void GeneralConf::initUndoLimit()
     m_undoLimit = new QSpinBox(this);
     m_undoLimit->setMinimum(1);
     m_undoLimit->setMaximum(999);
+    tameSpinBox(m_undoLimit);
+    m_undoLimit->setMaximumWidth(120);
 
     connect(m_undoLimit,
             static_cast<void (QSpinBox::*)(int)>(&QSpinBox::valueChanged),
@@ -873,8 +904,10 @@ void GeneralConf::initShowSelectionGeometry()
     m_xywhTimeout->setToolTip(
       tr("Milliseconds before geometry display hides; 0 means do not hide"));
     m_xywhTimeout->setValue(timeout);
-    tobox->addWidget(m_xywhTimeout);
+    tameSpinBox(m_xywhTimeout);
     tobox->addWidget(new QLabel(tr("Set geometry display timeout (ms)")));
+    tobox->addWidget(m_xywhTimeout);
+    tobox->addStretch();
 
     addSettingLayout(tobox);
     connect(m_xywhTimeout,
@@ -928,8 +961,10 @@ void GeneralConf::initJpegQuality()
     m_jpegQuality->setToolTip(tr("Quality range of 0-100; Higher number is "
                                  "better quality and larger file size"));
     m_jpegQuality->setValue(quality);
-    tobox->addWidget(m_jpegQuality);
+    tameSpinBox(m_jpegQuality);
     tobox->addWidget(new QLabel(tr("JPEG Quality")));
+    tobox->addWidget(m_jpegQuality);
+    tobox->addStretch();
 
     addSettingLayout(tobox);
     connect(m_jpegQuality,

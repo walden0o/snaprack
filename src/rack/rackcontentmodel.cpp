@@ -86,19 +86,30 @@ bool RackContentModel::add(QString text, QImage image)
     const QByteArray digest = hash.result();
     const auto duplicate =
       std::find_if(m_entries.begin(), m_entries.end(), [&](const auto& entry) {
-          return entry.digest == digest &&
-                 entry.image.isNull() == image.isNull();
+          return entry.digest == digest && entry.isImage() == !image.isNull();
       });
     QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     if (duplicate != m_entries.end()) {
         id = duplicate->id;
         m_entries.erase(duplicate);
     }
-    m_entries.prepend({ id,
-                        std::move(text),
-                        std::move(image),
-                        digest,
-                        QDateTime::currentDateTimeUtc() });
+    RackEntry entry;
+    entry.id = id;
+    entry.text = std::move(text);
+    entry.digest = digest;
+    entry.createdUtc = QDateTime::currentDateTimeUtc();
+    if (!image.isNull()) {
+        entry.imageSize = image.size();
+        entry.fullImage = std::move(image);
+        // The list only draws a preview; keeping the original decoded until
+        // the payload is persisted would pin the whole history in memory.
+        entry.preview =
+          QPixmap::fromImage(entry.fullImage.scaled(RackPreviewWidth,
+                                                    RackPreviewHeight,
+                                                    Qt::KeepAspectRatio,
+                                                    Qt::SmoothTransformation));
+    }
+    m_entries.prepend(std::move(entry));
     trim();
     m_staleIds.insert(id);
     emit changed();
@@ -108,6 +119,21 @@ bool RackContentModel::add(QString text, QImage image)
 QSet<QString> RackContentModel::takeStaleIds()
 {
     return std::exchange(m_staleIds, {});
+}
+
+void RackContentModel::markPersisted(const QString& id,
+                                     const QString& imagePath)
+{
+    for (auto& entry : m_entries) {
+        if (entry.id != id) {
+            continue;
+        }
+        if (!imagePath.isEmpty()) {
+            entry.imagePath = imagePath;
+        }
+        entry.fullImage = {};
+        return;
+    }
 }
 
 int RackContentModel::limit() const
