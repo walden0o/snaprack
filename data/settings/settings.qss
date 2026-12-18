@@ -157,7 +157,7 @@ QComboBox, QLineEdit, QSpinBox {
     min-height: 28px;
     padding: 0 8px;
     background: @inputBg@;
-    border: 1px solid transparent;
+    border: 1px solid @border@;
     border-radius: 8px;
     color: @text@;
     selection-background-color: #3584E4;
